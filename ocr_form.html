@@ -7,10 +7,24 @@
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <style>
 :root{
+  color-scheme:light;
   --bg:#f4f6fb;--card:#fff;--ink:#1e2430;--muted:#6b7280;
   --accent:#2563eb;--accent2:#1d4ed8;--line:#e5e7eb;
   --ok:#16a34a;--warn:#d97706;--sidebar:#f8fafc;
+  --surface:#fff;--surface-2:#fafbfd;--accent-soft:#eff6ff;
+  --word-hover:#dbeafe;--word-active:#bfdbfe;--border-strong:#c3cbdc;
+  --track:#e5e7eb;--ok-soft:#dcfce7;--warn-soft:#fef3c7;--warn-ink:#92400e;
   --radius:10px;--shadow:0 1px 3px rgba(0,0,0,.06)
+}
+[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0f1117;--card:#161a22;--ink:#e5e7eb;--muted:#9aa3b2;
+  --accent:#3b82f6;--accent2:#60a5fa;--line:#2a3040;
+  --ok:#4ade80;--warn:#f59e0b;--sidebar:#12151c;
+  --surface:#1b2029;--surface-2:#20242e;--accent-soft:#1e2a44;
+  --word-hover:#1d2a47;--word-active:#25406b;--border-strong:#3b4252;
+  --track:#2a3040;--ok-soft:#12311f;--warn-soft:#3d2d0e;--warn-ink:#fbbf24;
+  --radius:10px;--shadow:0 1px 3px rgba(0,0,0,.4)
 }
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
@@ -40,55 +54,55 @@ button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9p
 button:hover{filter:brightness(1.08)}
 button:active{transform:scale(.98)}
 button:disabled{opacity:.5;cursor:not-allowed}
-button.secondary{background:#eef2ff;color:var(--accent2)}
+button.secondary{background:var(--accent-soft);color:var(--accent2)}
 button.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}
 button.mini{font-size:12px;padding:5px 10px}
 button.icon-btn{padding:8px;min-width:40px}
-#drop{border:2px dashed #c3cbdc;border-radius:10px;padding:24px;text-align:center;color:var(--muted);cursor:pointer;transition:all .15s}
-#drop.over{border-color:var(--accent);background:#eff6ff}
+#drop{border:2px dashed var(--border-strong);border-radius:10px;padding:24px;text-align:center;color:var(--muted);cursor:pointer;transition:all .15s}
+#drop.over{border-color:var(--accent);background:var(--accent-soft)}
 #drop svg{width:36px;height:36px;margin-bottom:8px;opacity:.6}
 #preview{max-width:100%;max-height:200px;border-radius:8px;margin:10px 0;display:none;border:1px solid var(--line)}
-.progress{height:6px;background:#e5e7eb;border-radius:3px;margin-top:10px;overflow:hidden;display:none}
+.progress{height:6px;background:var(--track);border-radius:3px;margin-top:10px;overflow:hidden;display:none}
 .progress div{height:100%;width:0%;background:var(--accent);transition:width .2s}
 label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(--muted)}
-textarea,input[type=text],input[type=password],select{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:13px;font-family:inherit;background:#fff;transition:border .15s,box-shadow .15s}
+textarea,input[type=text],input[type=password],select{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:13px;font-family:inherit;background:var(--surface);transition:border .15s,box-shadow .15s}
 textarea:focus,input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.15)}
 textarea{min-height:140px;font-family:ui-monospace,Menlo,Consolas,monospace;resize:vertical;line-height:1.6}
 .word{cursor:pointer;border-radius:4px;padding:0 2px;margin:0 -2px;transition:background .1s}
-.word:hover{background:#dbeafe}
-.word.active{background:#bfdbfe;color:var(--accent2)}
+.word:hover{background:var(--word-hover)}
+.word.active{background:var(--word-active);color:var(--accent2)}
 .fields{display:flex;flex-direction:column;gap:8px;margin-top:10px}
-.field{display:grid;grid-template-columns:120px 1fr auto auto;gap:8px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fafbfd;transition:border .15s,background .15s}
-.field.selected{border-color:var(--accent);background:#eff6ff;box-shadow:0 0 0 2px rgba(37,99,235,.15)}
+.field{display:grid;grid-template-columns:120px 1fr auto auto;gap:8px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);transition:border .15s,background .15s}
+.field.selected{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 2px rgba(37,99,235,.15)}
 .field .fl{font-size:12.5px;font-weight:600;color:var(--muted);white-space:nowrap}
 .field input{border:1px solid var(--line);border-radius:6px;padding:7px 9px;font-size:13px}
 .field .mini{font-size:12px;padding:5px 10px}
 #records{max-height:300px;overflow-y:auto;margin-top:10px}
-.rec{display:flex;justify-content:space-between;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;background:#fafbfd;gap:12px}
+.rec{display:flex;justify-content:space-between;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;background:var(--surface-2);gap:12px}
 .rec .info{min-width:0;flex:1}
 .rec b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .rec .meta{font-size:11px;color:var(--muted);margin-top:2px}
 .rec-actions{display:flex;gap:6px;flex-shrink:0}
-.badge{display:inline-block;font-size:10px;padding:2px 7px;border-radius:999px;background:#dcfce7;color:var(--ok);font-weight:600}
+.badge{display:inline-block;font-size:10px;padding:2px 7px;border-radius:999px;background:var(--ok-soft);color:var(--ok);font-weight:600}
 .hint{font-size:12px;color:var(--muted);line-height:1.5;margin-top:8px}
 #printArea{display:none}
 
 /* Sidebar */
-.sidebar-header{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;background:#fff;position:sticky;top:0;z-index:10}
+.sidebar-header{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;background:var(--surface);position:sticky;top:0;z-index:10}
 .sidebar-header h3{margin:0;font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600}
 .sidebar-section{padding:14px 16px;border-bottom:1px solid var(--line)}
 .sidebar-section h4{margin:0 0 10px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;font-weight:600}
 .provider-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px;transition:border .15s,box-shadow .15s;cursor:pointer}
-.provider-card:hover{border-color:#c3cbdc}
-.provider-card.active{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.15);background:#fafbff}
+.provider-card:hover{border-color:var(--border-strong)}
+.provider-card.active{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.15);background:var(--accent-soft)}
 .provider-row{display:flex;align-items:center;gap:12px}
 .provider-radio{width:18px;height:18px;accent-color:var(--accent);flex-shrink:0}
 .provider-info{flex:1;min-width:0}
 .provider-name{font-weight:600;font-size:13.5px;color:var(--ink)}
 .provider-model{font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.provider-status{font-size:10.5px;padding:2px 8px;border-radius:999px;background:#e5e7eb;color:var(--muted);white-space:nowrap}
-.provider-status.ready{background:#dcfce7;color:var(--ok)}
-.provider-status.warning{background:#fef3c7;color:#92400e}
+.provider-status{font-size:10.5px;padding:2px 8px;border-radius:999px;background:var(--track);color:var(--muted);white-space:nowrap}
+.provider-status.ready{background:var(--ok-soft);color:var(--ok)}
+.provider-status.warning{background:var(--warn-soft);color:var(--warn-ink)}
 
 .param-row{display:grid;grid-template-columns:110px 1fr;gap:10px;align-items:center;margin:10px 0;font-size:13px}
 .param-row label{margin:0;font-size:12px;color:var(--ink);font-weight:500;white-space:nowrap}
@@ -106,7 +120,7 @@ textarea{min-height:140px;font-family:ui-monospace,Menlo,Consolas,monospace;resi
 .chat-msg.assistant{align-self:flex-start}
 .chat-bubble{padding:10px 14px;border-radius:14px;font-size:13px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word;max-width:100%}
 .chat-msg.user .chat-bubble{background:var(--accent);color:#fff;border-bottom-right-radius:4px;box-shadow:0 2px 6px rgba(37,99,235,.2)}
-.chat-msg.assistant .chat-bubble{background:#fff;color:var(--ink);border-bottom-left-radius:4px;border:1px solid var(--line);box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.chat-msg.assistant .chat-bubble{background:var(--surface);color:var(--ink);border-bottom-left-radius:4px;border:1px solid var(--line);box-shadow:0 1px 3px rgba(0,0,0,.05)}
 .chat-msg .msg-time{font-size:10px;color:var(--muted);padding:0 4px}
 .chat-input-area{display:flex;gap:8px;padding-top:10px;border-top:1px solid var(--line);background:var(--sidebar);margin:-14px -16px 0;padding-left:16px;padding-right:16px;padding-bottom:14px;border-radius:0 0 var(--radius) var(--radius)}
 .chat-input-area textarea{flex:1;min-height:56px;max-height:140px;padding:10px;border-radius:10px;font-size:13px;border-color:var(--line)}
@@ -136,6 +150,7 @@ textarea{min-height:140px;font-family:ui-monospace,Menlo,Consolas,monospace;resi
   <p>Upload an image → Extract text → Assign to fields → Save to database → Print filled form</p>
   <div class="header-actions">
     <button class="ghost" id="settingsToggle" onclick="toggleSidebar()">⚙ Settings</button>
+    <button class="ghost" id="themeToggle" onclick="toggleTheme()">🌙 Dark</button>
   </div>
 </header>
 
@@ -172,7 +187,7 @@ textarea{min-height:140px;font-family:ui-monospace,Menlo,Consolas,monospace;resi
         </div>
         <div id="jsonResult" style="margin-top:10px;display:none">
           <label>JSON Result</label>
-          <textarea id="jsonOutput" style="min-height:200px;font-family:ui-monospace,Menlo,Consolas,monospace;color:#0f172a" readonly placeholder="JSON will appear here..."></textarea>
+          <textarea id="jsonOutput" style="min-height:200px;font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--ink)" readonly placeholder="JSON will appear here..."></textarea>
           <div class="btnrow" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
             <button class="mini secondary" onclick="copyJSON()">📋 Copy JSON</button>
             <button class="mini ghost" onclick="fillFieldsFromJSON()">📥 Fill fields from JSON</button>
@@ -864,7 +879,7 @@ function renderLogs(){
     div.innerHTML=`<div style="min-width:0">
       <div style="font-size:12px;font-weight:600">${esc(l.image||'image')} · ${l.words} words</div>
       <div class="meta">${new Date(l.time).toLocaleString()}</div>
-      <div style="font-size:12px;color:#374151;margin-top:4px;white-space:pre-wrap;max-height:70px;overflow:hidden">${esc(l.text.slice(0,400))}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px;white-space:pre-wrap;max-height:70px;overflow:hidden">${esc(l.text.slice(0,400))}</div>
     </div>`;
     box.appendChild(div);
   });
@@ -1185,8 +1200,8 @@ async function fetchModels(providerId){
     let html = `<div class="hint" style="color:var(--ok);font-weight:500;margin-bottom:8px">Found ${models.length} models — select one below:</div>
       <div style="max-height:200px;overflow-y:auto">`;
     models.forEach(m=>{
-      const selected = (params.model === m.id) ? 'style="background:#eff6ff"' : '';
-      html += `<div class="param-row" ${selected} onclick="selectModel('${providerId}','${esc(m.id)}')" style="cursor:pointer;padding:6px;border-radius:6px;margin:2px 0;transition:background .1s" onmouseover="this.style.background='#f0f4ff'" onmouseout="this.style.background=''">
+      const selected = (params.model === m.id) ? 'style="background:var(--accent-soft)"' : '';
+      html += `<div class="param-row" ${selected} onclick="selectModel('${providerId}','${esc(m.id)}')" style="cursor:pointer;padding:6px;border-radius:6px;margin:2px 0;transition:background .1s" onmouseover="this.style.background='var(--word-hover)'" onmouseout="this.style.background=''">
         <label style="margin:0;font-weight:500">${esc(m.name)}</label>
         <span style="font-size:11px;color:var(--muted);font-family:monospace">${esc(m.id)}</span>
       </div>`;
@@ -1502,7 +1517,19 @@ function toggleSection(btn, contentId){
   $(contentId).classList.toggle('collapsed');
 }
 
+/* ---------- Theme Toggle ---------- */
+function setTheme(theme){
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem('ocr_theme', theme);
+  const btn = $('themeToggle');
+  if(btn) btn.innerHTML = theme === 'dark' ? '☀️ Light' : '🌙 Dark';
+}
+function toggleTheme(){
+  setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+}
+
 /* ---------- Init ---------- */
+setTheme(localStorage.getItem('ocr_theme') || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 loadProviderParams();
 $('autoLog').checked = autoLog;
 renderFields();
