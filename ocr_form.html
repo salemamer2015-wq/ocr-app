@@ -1,0 +1,1518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PhotoOCR → Database → Print</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+:root{
+  --bg:#f4f6fb;--card:#fff;--ink:#1e2430;--muted:#6b7280;
+  --accent:#2563eb;--accent2:#1d4ed8;--line:#e5e7eb;
+  --ok:#16a34a;--warn:#d97706;--sidebar:#f8fafc;
+  --radius:10px;--shadow:0 1px 3px rgba(0,0,0,.06)
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5}
+header{background:linear-gradient(120deg,#1d4ed8,#2563eb);color:#fff;padding:16px 20px;position:sticky;top:0;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+header h1{margin:0;font-size:19px;font-weight:600;letter-spacing:.2px}
+header p{margin:4px 0 0;font-size:12.5px;opacity:.9}
+.header-actions{display:flex;gap:8px;margin-top:10px}
+#settingsToggle{background:rgba(255,255,255,.15);color:#fff;border:1px solid rgba(255,255,255,.3);padding:8px 14px;font-size:13px;border-radius:8px;cursor:pointer}
+#settingsToggle:hover{background:rgba(255,255,255,.25)}
+
+.layout{display:grid;grid-template-columns:1fr 360px;gap:0;min-height:calc(100vh - 72px)}
+main{display:grid;grid-template-columns:360px 1fr;gap:16px;padding:16px;max-width:1400px;margin:0 auto;padding-right:0}
+.sidebar{background:var(--sidebar);border-left:1px solid var(--line);display:flex;flex-direction:column;height:100vh;position:sticky;top:72px;overflow-y:auto;transition:transform .25s ease,opacity .25s ease,width .25s ease}
+.sidebar.collapsed{transform:translateX(100%);opacity:0;pointer-events:none;width:0;padding:0;border:none}
+.sidebar-toggle{display:none;position:fixed;right:16px;bottom:16px;z-index:999;background:var(--accent);color:#fff;border:0;border-radius:50%;width:50px;height:50px;font-size:20px;box-shadow:0 4px 12px rgba(37,99,235,.3);align-items:center;justify-content:center}
+@media (max-width:1100px){
+  main{grid-template-columns:1fr;padding:12px}
+  .sidebar{position:fixed;right:0;top:72px;bottom:0;width:360px;z-index:200;transform:translateX(100%)}
+  .sidebar.open{transform:translateX(0);opacity:1;pointer-events:auto}
+  .sidebar-toggle{display:flex}
+}
+
+.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px;box-shadow:var(--shadow)}
+.panel h2{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600;display:flex;align-items:center;gap:8px}
+.panel h2 .badge{font-size:10px;padding:1px 6px}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:13.5px;font-weight:500;cursor:pointer;transition:filter .15s,transform .05s}
+button:hover{filter:brightness(1.08)}
+button:active{transform:scale(.98)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.secondary{background:#eef2ff;color:var(--accent2)}
+button.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}
+button.mini{font-size:12px;padding:5px 10px}
+button.icon-btn{padding:8px;min-width:40px}
+#drop{border:2px dashed #c3cbdc;border-radius:10px;padding:24px;text-align:center;color:var(--muted);cursor:pointer;transition:all .15s}
+#drop.over{border-color:var(--accent);background:#eff6ff}
+#drop svg{width:36px;height:36px;margin-bottom:8px;opacity:.6}
+#preview{max-width:100%;max-height:200px;border-radius:8px;margin:10px 0;display:none;border:1px solid var(--line)}
+.progress{height:6px;background:#e5e7eb;border-radius:3px;margin-top:10px;overflow:hidden;display:none}
+.progress div{height:100%;width:0%;background:var(--accent);transition:width .2s}
+label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(--muted)}
+textarea,input[type=text],input[type=password],select{width:100%;border:1px solid var(--line);border-radius:8px;padding:9px 11px;font-size:13px;font-family:inherit;background:#fff;transition:border .15s,box-shadow .15s}
+textarea:focus,input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+textarea{min-height:140px;font-family:ui-monospace,Menlo,Consolas,monospace;resize:vertical;line-height:1.6}
+.word{cursor:pointer;border-radius:4px;padding:0 2px;margin:0 -2px;transition:background .1s}
+.word:hover{background:#dbeafe}
+.word.active{background:#bfdbfe;color:var(--accent2)}
+.fields{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.field{display:grid;grid-template-columns:120px 1fr auto auto;gap:8px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fafbfd;transition:border .15s,background .15s}
+.field.selected{border-color:var(--accent);background:#eff6ff;box-shadow:0 0 0 2px rgba(37,99,235,.15)}
+.field .fl{font-size:12.5px;font-weight:600;color:var(--muted);white-space:nowrap}
+.field input{border:1px solid var(--line);border-radius:6px;padding:7px 9px;font-size:13px}
+.field .mini{font-size:12px;padding:5px 10px}
+#records{max-height:300px;overflow-y:auto;margin-top:10px}
+.rec{display:flex;justify-content:space-between;align-items:center;padding:10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;background:#fafbfd;gap:12px}
+.rec .info{min-width:0;flex:1}
+.rec b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.rec .meta{font-size:11px;color:var(--muted);margin-top:2px}
+.rec-actions{display:flex;gap:6px;flex-shrink:0}
+.badge{display:inline-block;font-size:10px;padding:2px 7px;border-radius:999px;background:#dcfce7;color:var(--ok);font-weight:600}
+.hint{font-size:12px;color:var(--muted);line-height:1.5;margin-top:8px}
+#printArea{display:none}
+
+/* Sidebar */
+.sidebar-header{padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;background:#fff;position:sticky;top:0;z-index:10}
+.sidebar-header h3{margin:0;font-size:13px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);font-weight:600}
+.sidebar-section{padding:14px 16px;border-bottom:1px solid var(--line)}
+.sidebar-section h4{margin:0 0 10px;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;font-weight:600}
+.provider-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px;transition:border .15s,box-shadow .15s;cursor:pointer}
+.provider-card:hover{border-color:#c3cbdc}
+.provider-card.active{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.15);background:#fafbff}
+.provider-row{display:flex;align-items:center;gap:12px}
+.provider-radio{width:18px;height:18px;accent-color:var(--accent);flex-shrink:0}
+.provider-info{flex:1;min-width:0}
+.provider-name{font-weight:600;font-size:13.5px;color:var(--ink)}
+.provider-model{font-size:11.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.provider-status{font-size:10.5px;padding:2px 8px;border-radius:999px;background:#e5e7eb;color:var(--muted);white-space:nowrap}
+.provider-status.ready{background:#dcfce7;color:var(--ok)}
+.provider-status.warning{background:#fef3c7;color:#92400e}
+
+.param-row{display:grid;grid-template-columns:110px 1fr;gap:10px;align-items:center;margin:10px 0;font-size:13px}
+.param-row label{margin:0;font-size:12px;color:var(--ink);font-weight:500;white-space:nowrap}
+.param-row input[type=range]{width:100%;accent-color:var(--accent)}
+.param-row input[type=text],.param-row input[type=password],.param-row select{padding:8px 10px;font-size:12.5px}
+.param-value{font-size:12px;color:var(--accent2);font-weight:600;min-width:38px;text-align:right}
+.param-hint{grid-column:span 2;font-size:11px;color:var(--muted);margin-top:-6px;margin-bottom:4px}
+
+/* Chat */
+.chat-container{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0}
+.chat-messages{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:4px 0 12px}
+.chat-msg{display:flex;flex-direction:column;gap:4px;max-width:90%;animation:fadeIn .15s ease}
+@keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.chat-msg.user{align-self:flex-end}
+.chat-msg.assistant{align-self:flex-start}
+.chat-bubble{padding:10px 14px;border-radius:14px;font-size:13px;line-height:1.5;white-space:pre-wrap;word-wrap:break-word;max-width:100%}
+.chat-msg.user .chat-bubble{background:var(--accent);color:#fff;border-bottom-right-radius:4px;box-shadow:0 2px 6px rgba(37,99,235,.2)}
+.chat-msg.assistant .chat-bubble{background:#fff;color:var(--ink);border-bottom-left-radius:4px;border:1px solid var(--line);box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.chat-msg .msg-time{font-size:10px;color:var(--muted);padding:0 4px}
+.chat-input-area{display:flex;gap:8px;padding-top:10px;border-top:1px solid var(--line);background:var(--sidebar);margin:-14px -16px 0;padding-left:16px;padding-right:16px;padding-bottom:14px;border-radius:0 0 var(--radius) var(--radius)}
+.chat-input-area textarea{flex:1;min-height:56px;max-height:140px;padding:10px;border-radius:10px;font-size:13px;border-color:var(--line)}
+.chat-input-area button{align-self:flex-end;padding:10px 16px}
+
+/* Collapsible */
+.section-toggle{background:none;border:none;color:var(--ink);font:inherit;cursor:pointer;padding:0;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;width:100%;text-align:left}
+.section-toggle svg{transition:transform .2s;flex-shrink:0;opacity:.7}
+.section-toggle.collapsed svg{transform:rotate(-90deg)}
+.collapsible-content{overflow:hidden;transition:max-height .25s ease,opacity .25s ease}
+.collapsible-content.collapsed{max-height:0;opacity:0;padding-top:0;padding-bottom:0;margin-top:-10px}
+
+@media print{
+  body *{visibility:hidden}
+  #printArea,#printArea *{visibility:visible}
+  #printArea{display:block!important;position:absolute;left:0;top:0;width:100%;padding:20px;visibility:visible!important}
+  #printArea .noPrint{display:none!important}
+  .sidebar,.sidebar-toggle,.header-actions{display:none!important}
+}
+#printArea{background:#fff}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Photo OCR → Database → Printable Form</h1>
+  <p>Upload an image → Extract text → Assign to fields → Save to database → Print filled form</p>
+  <div class="header-actions">
+    <button class="ghost" id="settingsToggle" onclick="toggleSidebar()">⚙ Settings</button>
+  </div>
+</header>
+
+<div class="layout">
+  <main>
+    <section>
+      <div class="panel">
+        <h2>1 · Image</h2>
+        <div id="drop">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          <div>Click or drag to select an image</div>
+          <span style="font-size:12px;display:block;margin-top:4px">Gallery, files, downloads, camera</span>
+          <input type="file" id="file" accept="image/*" style="display:none">
+          <input type="file" id="fileGallery" accept="image/*" style="display:none">
+          <input type="file" id="fileCamera" accept="image/*" capture="environment" style="display:none">
+        </div>
+        <img id="preview" alt="preview">
+        <div class="progress" id="progressWrap"><div id="pbar"></div></div>
+        <div id="ocrmeta" class="hint" style="min-height:16px"></div>
+        <div class="actions" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+          <button id="ocrBtn" disabled style="flex:1;min-width:140px">Run OCR / Analyze</button>
+          <button id="autoBtn" class="secondary" disabled style="flex:1;min-width:140px">Auto-fill fields</button>
+          <button id="galleryBtn" class="secondary" style="flex:1;min-width:140px" onclick="$('fileGallery').click()">📁 Import from Gallery</button>
+          <button id="cameraBtn" class="ghost" style="flex:1;min-width:140px" onclick="$('fileCamera').click()">📷 Take Photo</button>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:16px">
+        <h2>2 · Extracted Text <span class="badge" id="wordCount">0 words</span></h2>
+        <textarea id="rawtext" placeholder="Extracted text appears here. Click a field on the right, then click words to assign."></textarea>
+        <div class="actions" style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="secondary" id="jsonBtn" style="flex:1;min-width:140px" onclick="extractJSON()">⚡ Text → JSON</button>
+          <button class="ghost" id="fillFromJsonBtn" style="flex:1;min-width:140px" onclick="fillFieldsFromJSON()">Fill fields from JSON</button>
+        </div>
+        <div id="jsonResult" style="margin-top:10px;display:none">
+          <label>JSON Result</label>
+          <textarea id="jsonOutput" style="min-height:200px;font-family:ui-monospace,Menlo,Consolas,monospace;color:#0f172a" readonly placeholder="JSON will appear here..."></textarea>
+          <div class="btnrow" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+            <button class="mini secondary" onclick="copyJSON()">📋 Copy JSON</button>
+            <button class="mini ghost" onclick="fillFieldsFromJSON()">📥 Fill fields from JSON</button>
+            <button class="mini ghost" onclick="$('jsonResult').style.display='none'">✕ Close</button>
+          </div>
+        </div>
+        <p class="hint">Workflow: <b>Click a field → Pick</b> (right panel) to select it, then <b>click words</b> in the text to fill it. Click field again to deselect.</p>
+        <p class="hint" style="color:var(--accent2)"><b>Tip:</b> Image is auto-upscaled & contrast-enhanced before OCR. Use well-lit, flat photos for best results.</p>
+      </div>
+
+      <div class="panel" style="margin-top:16px">
+        <h2>5 · Auto-Log</h2>
+        <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer">
+          <input type="checkbox" id="autoLog" style="width:16px;height:16px;accent-color:var(--accent)">
+          Auto-save every OCR result to the database
+        </label>
+        <p class="hint">Every OCR run is logged below (time, image, word count).</p>
+        <div id="logs" style="max-height:240px;overflow-y:auto;margin-top:8px"></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="panel">
+        <h2>3 · Form Template (fields)</h2>
+        <div class="fields" id="fields"></div>
+        <div class="btnrow" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+          <button class="secondary" id="addFieldBtn">+ Add field</button>
+          <button class="ghost" id="clearBtn">Clear form</button>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:16px">
+        <h2>4 · Database</h2>
+        <div class="btnrow" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+          <button id="saveBtn" style="flex:1;min-width:140px">Save record</button>
+          <button class="ghost" id="printBtn" style="flex:1;min-width:140px">🖨 Print filled form</button>
+        </div>
+        <div class="btnrow" style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="secondary" id="exportBtn" style="flex:1;min-width:120px">Export JSON</button>
+          <button class="secondary" id="importBtn" style="flex:1;min-width:120px">Import JSON</button>
+          <input type="file" id="importFile" accept=".json,application/json" style="display:none">
+        </div>
+        <div id="records"></div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-header">
+      <h3>AI Providers & Chat</h3>
+      <button class="ghost mini icon-btn" onclick="toggleSidebar()" aria-label="Close">✕</button>
+    </div>
+
+    <div class="sidebar-section">
+      <h4>OCR Provider</h4>
+      <div id="providerList"></div>
+    </div>
+
+    <div class="sidebar-section">
+      <button class="section-toggle" onclick="toggleSection(this,'providerParams')">
+        <span>Provider Parameters</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </button>
+      <div class="collapsible-content" id="providerParams"></div>
+    </div>
+
+    <div class="sidebar-section">
+      <button class="section-toggle" onclick="toggleSection(this,'chatSection')">
+        <span>Chat with AI</span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </button>
+      <div class="collapsible-content" id="chatSection">
+        <div class="chat-container">
+          <div class="chat-messages" id="chatMessages"></div>
+          <div class="chat-input-area">
+            <textarea id="chatInput" placeholder="Ask about the image, refine extraction, or chat..."></textarea>
+            <button onclick="sendChat()">Send</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<button class="sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()" aria-label="Open settings">⚙</button>
+
+<div id="printArea"></div>
+
+<script>
+const fieldsDef = [
+  {name:'Entity Name', def:''},
+  {name:'Primary Date', def:''},
+  {name:'Secondary Date', def:''},
+  {name:'VIN', def:''},
+  {name:'Make', def:''},
+  {name:'Model', def:''},
+  {name:'Year', def:''},
+  {name:'License Plate', def:''},
+  {name:'Total Amount', def:''},
+  {name:'Currency', def:''},
+  {name:'Item 1 Name', def:''},
+  {name:'Item 1 Qty', def:''},
+  {name:'Item 1 Price', def:''},
+  {name:'Item 2 Name', def:''},
+  {name:'Item 2 Qty', def:''},
+  {name:'Item 2 Price', def:''},
+  {name:'Email', def:''},
+  {name:'Phone', def:''},
+  {name:'Notes', def:''}
+];
+
+/* ---------- AI Provider Configurations ---------- */
+const PROVIDERS = {
+  tesseract: {
+    id: 'tesseract',
+    name: 'Tesseract.js (Local)',
+    description: 'On-device OCR, no API key needed. Best for clean printed documents.',
+    models: [{id:'eng', name:'English'}, {id:'eng+osd', name:'English + Orientation Detection'}],
+    defaultModel: 'eng',
+    supportsVision: false,
+    paramSchema: [
+      {key:'model', label:'Language', type:'select', default:'eng'}
+    ]
+  },
+  gemini: {
+    id: 'gemini',
+    name: 'Google Gemini',
+    description: 'Multimodal vision. Excellent for receipts, forms, handwriting, complex layouts.',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/models',
+    models: [
+      {id:'gemini-1.5-flash', name:'Gemini 1.5 Flash (fast, cheap)'},
+      {id:'gemini-1.5-pro', name:'Gemini 1.5 Pro (best quality)'},
+      {id:'gemini-2.0-flash-exp', name:'Gemini 2.0 Flash Exp'}
+    ],
+    defaultModel: 'gemini-1.5-flash',
+    supportsVision: true,
+    paramSchema: [
+      {key:'apiKey', label:'API Key', type:'password', placeholder:'Enter API key from aistudio.google.com', default:''},
+      {key:'model', label:'Model', type:'select', default:'gemini-1.5-flash'},
+      {key:'temperature', label:'Temperature', type:'range', min:0, max:2, step:0.1, default:0.1},
+      {key:'maxTokens', label:'Max Tokens', type:'number', min:100, max:8192, step:100, default:2048},
+      {key:'topP', label:'Top P', type:'range', min:0, max:1, step:0.05, default:0.95}
+    ]
+  },
+  openai: {
+    id: 'openai',
+    name: 'OpenAI',
+    description: 'GPT-4o / GPT-4o-mini vision. Strong general purpose, good at structured extraction.',
+    endpoint: 'https://api.openai.com/v1/chat/completions',
+    models: [
+      {id:'gpt-4o-mini', name:'GPT-4o Mini (fast, cheap)'},
+      {id:'gpt-4o', name:'GPT-4o (best quality)'},
+      {id:'gpt-4-turbo', name:'GPT-4 Turbo'}
+    ],
+    defaultModel: 'gpt-4o-mini',
+    supportsVision: true,
+    paramSchema: [
+      {key:'apiKey', label:'API Key', type:'password', placeholder:'sk-... from platform.openai.com', default:''},
+      {key:'model', label:'Model', type:'select', default:'gpt-4o-mini'},
+      {key:'temperature', label:'Temperature', type:'range', min:0, max:2, step:0.1, default:0.1},
+      {key:'maxTokens', label:'Max Tokens', type:'number', min:100, max:4096, step:100, default:2048},
+      {key:'topP', label:'Top P', type:'range', min:0, max:1, step:0.05, default:1}
+    ]
+  },
+  anthropic: {
+    id: 'anthropic',
+    name: 'Anthropic Claude',
+    description: 'Claude 3.5 Sonnet / Haiku vision. Excellent reasoning, good for complex documents.',
+    endpoint: 'https://api.anthropic.com/v1/messages',
+    models: [
+      {id:'claude-3-5-sonnet-20241022', name:'Claude 3.5 Sonnet (best)'},
+      {id:'claude-3-5-haiku-20241022', name:'Claude 3.5 Haiku (fast)'}
+    ],
+    defaultModel: 'claude-3-5-sonnet-20241022',
+    supportsVision: true,
+    paramSchema: [
+      {key:'apiKey', label:'API Key', type:'password', placeholder:'sk-ant-... from console.anthropic.com', default:''},
+      {key:'model', label:'Model', type:'select', default:'claude-3-5-sonnet-20241022'},
+      {key:'temperature', label:'Temperature', type:'range', min:0, max:1, step:0.1, default:0.1},
+      {key:'maxTokens', label:'Max Tokens', type:'number', min:100, max:8192, step:100, default:2048},
+      {key:'topP', label:'Top P', type:'range', min:0, max:1, step:0.05, default:0.95}
+    ]
+  },
+  openrouter: {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    description: 'Unified API for 100+ models (Llama, Qwen, Nemotron, etc.). Free tier available.',
+    endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    models: [
+      {id:'google/gemini-2.0-flash-exp:free', name:'Gemini 2.0 Flash (free)'},
+      {id:'meta-llama/llama-3.2-11b-vision-instruct:free', name:'Llama 3.2 11B Vision (free)'},
+      {id:'qwen/qwen2.5-vl-72b-instruct:free', name:'Qwen2.5-VL 72B (free)'},
+      {id:'nvidia/nemotron-3-ultra', name:'Nemotron 3 Ultra'},
+      {id:'openai/gpt-4o-mini', name:'GPT-4o Mini'},
+      {id:'anthropic/claude-3.5-sonnet', name:'Claude 3.5 Sonnet'}
+    ],
+    defaultModel: 'google/gemini-2.0-flash-exp:free',
+    supportsVision: true,
+    paramSchema: [
+      {key:'apiKey', label:'API Key', type:'password', placeholder:'sk-or-... from openrouter.ai/keys', default:''},
+      {key:'model', label:'Model', type:'select', default:'google/gemini-2.0-flash-exp:free'},
+      {key:'temperature', label:'Temperature', type:'range', min:0, max:2, step:0.1, default:0.1},
+      {key:'maxTokens', label:'Max Tokens', type:'number', min:100, max:8192, step:100, default:2048},
+      {key:'topP', label:'Top P', type:'range', min:0, max:1, step:0.05, default:0.95}
+    ]
+  },
+  lmstudio: {
+    id: 'lmstudio',
+    name: 'LM Studio (Local)',
+    description: 'Run local vision models (LLaVA, Qwen-VL, etc.) on your machine. Privacy-first.',
+    endpoint: 'http://localhost:1234/v1/chat/completions',
+    models: [
+      {id:'llava-v1.6-mistral-7b', name:'LLaVA-v1.6 Mistral 7B'},
+      {id:'qwen2-vl-7b-instruct', name:'Qwen2-VL 7B'},
+      {id:'llava-llama-3-8b', name:'LLaVA-Llama-3 8B'},
+      {id:'custom', name:'Custom model ID...'}
+    ],
+    defaultModel: 'llava-v1.6-mistral-7b',
+    supportsVision: true,
+    paramSchema: [
+      {key:'endpoint', label:'Endpoint', type:'text', placeholder:'http://localhost:1234/v1/chat/completions', default:'http://localhost:1234/v1/chat/completions'},
+      {key:'model', label:'Model', type:'select', default:'llava-v1.6-mistral-7b'},
+      {key:'temperature', label:'Temperature', type:'range', min:0, max:2, step:0.1, default:0.1},
+      {key:'maxTokens', label:'Max Tokens', type:'number', min:100, max:8192, step:100, default:2048},
+      {key:'topP', label:'Top P', type:'range', min:0, max:1, step:0.05, default:0.95}
+    ]
+  },
+  ollama: {
+    id: 'ollama',
+    name: 'Ollama (Local)',
+    description: 'Local models via Ollama. Supports LLaVA, LLaVA-NeXT, Qwen2-VL, etc.',
+    endpoint: 'http://localhost:11434/api/chat',
+    models: [
+      {id:'llava:latest', name:'LLaVA (latest)'},
+      {id:'llava:13b', name:'LLaVA 13B'},
+      {id:'llava:34b', name:'LLaVA 34B'},
+      {id:'qwen2-vl:7b', name:'Qwen2-VL 7B'},
+      {id:'custom', name:'Custom model ID...'}
+    ],
+    defaultModel: 'llava:latest',
+    supportsVision: true,
+    paramSchema: [
+      {key:'endpoint', label:'Endpoint', type:'text', placeholder:'http://localhost:11434/api/chat', default:'http://localhost:11434/api/chat'},
+      {key:'model', label:'Model', type:'select', default:'llava:latest'},
+      {key:'temperature', label:'Temperature', type:'range', min:0, max:2, step:0.1, default:0.1},
+      {key:'maxTokens', label:'Max Tokens', type:'number', min:100, max:8192, step:100, default:2048},
+      {key:'topP', label:'Top P', type:'range', min:0, max:1, step:0.05, default:0.95}
+    ]
+  }
+};
+
+/* ---------- State ---------- */
+let db = JSON.parse(localStorage.getItem('ocr_db') || '[]');
+let logs = JSON.parse(localStorage.getItem('ocr_logs') || '[]');
+let autoLog = localStorage.getItem('ocr_autolog') !== 'false';
+let fields = [...fieldsDef];
+let activeField = null;
+let currentImageData = null;
+let currentImageName = '';
+let editingId = null;
+let rawText = '';
+let viewMode = 'words';
+
+/* AI State */
+let activeProviderId = 'tesseract';
+let providerParams = {
+  gemini: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'gemini-1.5-flash'},
+  openai: {temperature:0.1, maxTokens:2048, topP:1, apiKey:'', model:'gpt-4o-mini'},
+  anthropic: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'claude-3-5-sonnet-20241022'},
+  openrouter: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'google/gemini-2.0-flash-exp:free'},
+  lmstudio: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'llava-v1.6-mistral-7b', endpoint:'http://localhost:1234/v1/chat/completions'},
+  ollama: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'llava:latest', endpoint:'http://localhost:11434/api/chat'}
+};
+let chatHistory = [];
+
+const $ = id => document.getElementById(id);
+
+/* ---------- Utils ---------- */
+function esc(s){ return String(s).replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>').replace(/"/g,'"'); }
+function toast(msg){
+  const d=document.createElement('div');
+  d.textContent=msg;
+  d.style.cssText='position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#111827;color:#fff;padding:10px 18px;border-radius:999px;font-size:13px;z-index:999;box-shadow:0 4px 12px rgba(0,0,0,.3)';
+  document.body.appendChild(d);
+  setTimeout(()=>d.remove(),2500);
+}
+function saveProviderParams(){ localStorage.setItem('ocr_providerParams', JSON.stringify(providerParams)); }
+function loadProviderParams(){
+  const saved = JSON.parse(localStorage.getItem('ocr_providerParams') || '{}');
+  Object.keys(providerParams).forEach(k=>{ if(saved[k]) providerParams[k] = {...providerParams[k], ...saved[k]}; });
+  activeProviderId = localStorage.getItem('ocr_activeProvider') || 'tesseract';
+}
+
+/* ---------- UI: Fields ---------- */
+function renderFields(){
+  const box = $('fields');
+  box.innerHTML = '';
+  fields.forEach((f,i)=>{
+    const row = document.createElement('div');
+    row.className = 'field' + (activeField===i?' selected':'');
+    row.dataset.i = i;
+    row.innerHTML = `
+      <span class="fl">${esc(f.name)}</span>
+      <input type="text" placeholder="${esc(f.def)}" data-key="${i}" value="${esc(f.value||'')}">
+      <button class="mini secondary" data-pick="${i}">Pick</button>
+      <button class="mini ghost" data-del="${i}">✕</button>`;
+    box.appendChild(row);
+  });
+  box.querySelectorAll('[data-pick]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); togglePick(+b.dataset.pick); }; });
+  box.querySelectorAll('[data-del]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); fields.splice(+b.dataset.del,1); if(activeField>=fields.length)activeField=null; renderFields(); }; });
+  box.querySelectorAll('[data-key]').forEach(inp=>{ inp.oninput = ()=>{ fields[+inp.dataset.key].value = inp.value; }; });
+}
+function togglePick(i){
+  activeField = (activeField===i) ? null : i;
+  renderFields();
+  if(activeField!==null){
+    const f=$('fields').querySelectorAll('.field')[i];
+    f.scrollIntoView({block:'nearest'});
+    toast('Selected "'+fields[i].name+'" — now click words in the text');
+  }
+}
+
+/* ---------- Text View ---------- */
+function renderText(){
+  const text = viewMode==='words' ? rawText : $('rawtext').value;
+  rawText = text;
+  $('wordCount').textContent = text.trim() ? (text.trim().split(/\s+/).length+' words') : '0 words';
+  const container = document.createElement('div');
+  container.style.whiteSpace='pre-wrap';
+  container.style.minHeight='180px';
+  container.style.border='1px solid var(--line)';
+  container.style.borderRadius='8px';
+  container.style.padding='10px';
+  container.style.fontSize='13px';
+  container.style.fontFamily='ui-monospace,Menlo,Consolas,monospace';
+  container.style.lineHeight='1.6';
+  container.style.overflow='auto';
+  const lines = text.split('\n');
+  lines.forEach(line=>{
+    const lineEl = document.createElement('span');
+    line.split(/(\s+)/).forEach(w=>{
+      if(/^\s+$/.test(w)){ lineEl.appendChild(document.createTextNode(w)); return; }
+      const s=document.createElement('span');
+      s.className='word'+(activeField!==null?' active':'');
+      s.textContent=w;
+      s.onclick=()=>{ assignWord(w); };
+      lineEl.appendChild(s);
+    });
+    container.appendChild(lineEl);
+    container.appendChild(document.createElement('br'));
+  });
+  const view = document.createElement('div');
+  view.id='rawtextView';
+  view.appendChild(container);
+  const editBtn = document.createElement('button');
+  editBtn.className='secondary';
+  editBtn.style.marginTop='8px';
+  editBtn.textContent = viewMode==='words' ? '✏ Edit text' : '✓ Done editing';
+  editBtn.onclick = ()=>{ viewMode = viewMode==='words' ? 'edit' : 'words'; if(viewMode==='words') rawText = $('rawtext').value; renderText(); };
+  view.appendChild(editBtn);
+  const old = document.getElementById('rawtextView');
+  const ta = $('rawtext');
+  ta.style.display = viewMode==='edit' ? 'block' : 'none';
+  view.style.display = viewMode==='edit' ? 'none' : 'block';
+  if(old) old.replaceWith(view); else ta.after(view);
+}
+function assignWord(w){
+  if(activeField===null){ toast('Select a field first (click "Pick")'); return; }
+  const cur = fields[activeField].value || '';
+  fields[activeField].value = cur ? cur + ' ' + w.trim() : w.trim();
+  renderFields();
+}
+
+/* ---------- Image Handling ---------- */
+$('drop').onclick = ()=> $('file').click();
+$('drop').ondragover = e=>{ e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = ()=> $('drop').classList.remove('over');
+$('drop').ondrop = e=>{ e.preventDefault(); $('drop').classList.remove('over'); handleFile(e.dataTransfer.files[0]); };
+$('file').onchange = e=>{ if(e.target.files[0]) handleFile(e.target.files[0]); };
+$('fileGallery').onchange = e=>{ if(e.target.files[0]) handleFile(e.target.files[0]); };
+$('fileCamera').onchange = e=>{ if(e.target.files[0]) handleFile(e.target.files[0]); };
+
+function handleFile(file){
+  if(!file.type.startsWith('image/')) return toast('Not an image');
+  currentImageName = file.name;
+  const r = new FileReader();
+  r.onload = ()=>{
+    currentImageData = r.result;
+    $('preview').src = r.result;
+    $('preview').style.display='block';
+    $('ocrBtn').disabled = false;
+    $('autoBtn').disabled = false;
+    toast('Image loaded — click "Run OCR / Analyze"');
+  };
+  r.readAsDataURL(file);
+}
+
+/* ---------- Preprocessing ---------- */
+function preprocessImage(dataUrl){
+  return new Promise((res,rej)=>{
+    const img=new Image();
+    img.onload=()=>{
+      try{
+        const scale=2.5;
+        const w=Math.min(4000, Math.round(img.width*scale));
+        const h=Math.round(img.height*(w/img.width));
+        const c=document.createElement('canvas');
+        c.width=w; c.height=h;
+        const ctx=c.getContext('2d');
+        ctx.imageSmoothingEnabled=true;
+        ctx.imageSmoothingQuality='high';
+        ctx.fillStyle='#fff';
+        ctx.fillRect(0,0,w,h);
+        ctx.drawImage(img,0,0,w,h);
+        const d=ctx.getImageData(0,0,w,h);
+        const px=d.data;
+        for(let i=0;i<px.length;i+=4){
+          let g=0.299*px[i]+0.587*px[i+1]+0.114*px[i+2];
+          g=((g-128)*1.45)+128;
+          px[i]=px[i+1]=px[i+2]=Math.max(0,Math.min(255,g));
+        }
+        ctx.putImageData(d,0,0);
+        res(c.toDataURL('image/jpeg',0.9));
+      }catch(e){ rej(e); }
+    };
+    img.onerror=()=>rej(new Error('Could not decode image'));
+    img.src=dataUrl;
+  });
+}
+
+/* ---------- OCR Orchestrator ---------- */
+$('ocrBtn').onclick = async ()=>{
+  if(!currentImageData) return;
+  const provider = PROVIDERS[activeProviderId];
+  const btn=$('ocrBtn'); btn.disabled=true; btn.textContent=provider.supportsVision ? 'Analyzing with AI…' : 'OCR running…';
+  const bar=$('pbar');
+  $('progressWrap').style.display='block';
+  $('ocrmeta').textContent = provider.supportsVision ? 'Sending to ' + provider.name + '…' : 'Preprocessing image…';
+  try{
+    let text = '';
+    if(provider.id === 'tesseract'){
+      if(typeof Tesseract==='undefined') throw new Error('tesseract.js did not load (check internet/CDN)');
+      const processed = await preprocessImage(currentImageData);
+      const worker = await Tesseract.createWorker(provider.defaultModel, 1, {
+        logger:m=>{ if(m.status==='recognizing text'){ bar.style.width=m.progress*100+'%'; $('ocrmeta').textContent='Recognizing… '+Math.round(m.progress*100)+'%'; }}
+      });
+      await worker.setParameters({ preserve_interword_spaces:'1' });
+      const ret = await worker.recognize(processed);
+      await worker.terminate();
+      text = ret.data.text.trim();
+    }else{
+      text = await callVisionAPI(provider, currentImageData);
+    }
+    viewMode = 'words';
+    $('rawtext').value = text;
+    $('rawtext').style.display='none';
+    const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
+    $('ocrmeta').textContent = text ? 'Done — '+wordCount+' words' : 'No text found.';
+    renderText();
+    toast(provider.supportsVision ? 'AI analysis complete' : 'OCR complete');
+    addLog(text);
+    if(autoLog && text){ saveRecord(); }
+  }catch(err){
+    toast('Error: '+err.message);
+    $('ocrmeta').textContent='Error: '+err.message;
+  }
+  btn.disabled=false; btn.textContent='Run OCR / Analyze';
+  $('progressWrap').style.display='none';
+};
+
+/* ---------- Vision API Calls ---------- */
+async function callVisionAPI(provider, imageDataUrl){
+  const params = providerParams[provider.id] || {};
+  const apiKey = params.apiKey;
+  if(!apiKey && !['lmstudio','ollama'].includes(provider.id)) throw new Error('API key required for ' + provider.name);
+  const model = params.model || provider.defaultModel;
+  const base64 = imageDataUrl.split(',')[1];
+  const mime = imageDataUrl.split(';')[0].split(':')[1] || 'image/jpeg';
+
+  const systemPrompt = `You are an expert document analysis AI. Extract ALL visible information from the image as completely and accurately as possible.
+Return the result as raw text with clear structure. Include every word, number, date, name, field label, table data, checkboxes, and any structured details.
+Do not add commentary — only the extracted content.`;
+
+  const userPrompt = `Extract all text and structured data from this image.`;
+
+  if(provider.id === 'gemini'){
+    const url = `${provider.endpoint}/${model}:generateContent?key=${apiKey}`;
+    const body = {
+      contents: [{parts: [
+        {text: systemPrompt + '\n\n' + userPrompt},
+        {inline_data: {mime_type: mime, data: base64}}
+      ]}],
+      generationConfig: {
+        temperature: params.temperature,
+        maxOutputTokens: params.maxTokens,
+        topP: params.topP
+      }
+    };
+    const resp = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const data = await resp.json();
+    if(data.error) throw new Error(data.error.message || 'Gemini error');
+    return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+  }
+
+  if(provider.id === 'openai' || provider.id === 'openrouter'){
+    const url = provider.endpoint;
+    const headers = {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    };
+    if(provider.id === 'openrouter'){
+      headers['HTTP-Referer'] = window.location.origin;
+      headers['X-Title'] = 'PhotoOCR';
+    }
+    const body = {
+      model,
+      messages: [
+        {role:'system', content:systemPrompt},
+        {role:'user', content:[
+          {type:'text', text:userPrompt},
+          {type:'image_url', image_url:{url:`data:${mime};base64,${base64}`, detail:'high'}}
+        ]}
+      ],
+      temperature: params.temperature,
+      max_tokens: params.maxTokens,
+      top_p: params.topP
+    };
+    const resp = await fetch(url, {method:'POST', headers, body:JSON.stringify(body)});
+    const data = await resp.json();
+    if(data.error) throw new Error(data.error.message || 'API error');
+    return data.choices?.[0]?.message?.content?.trim() || '';
+  }
+
+  if(provider.id === 'anthropic'){
+    const url = provider.endpoint;
+    const headers = {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01'
+    };
+    const body = {
+      model,
+      max_tokens: params.maxTokens,
+      temperature: params.temperature,
+      top_p: params.topP,
+      system: systemPrompt,
+      messages: [{role:'user', content:[
+        {type:'text', text:userPrompt},
+        {type:'image', source:{type:'base64', media_type:mime, data:base64}}
+      ]}]
+    };
+    const resp = await fetch(url, {method:'POST', headers, body:JSON.stringify(body)});
+    const data = await resp.json();
+    if(data.error) throw new Error(data.error.message || 'Anthropic error');
+    return data.content?.[0]?.text?.trim() || '';
+  }
+
+  if(provider.id === 'lmstudio'){
+    const url = params.endpoint || provider.endpoint;
+    const headers = {'Content-Type': 'application/json'};
+    if(params.apiKey) headers['Authorization'] = `Bearer ${params.apiKey}`;
+    const body = {
+      model,
+      messages: [
+        {role:'system', content:systemPrompt},
+        {role:'user', content:[
+          {type:'text', text:userPrompt},
+          {type:'image_url', image_url:{url:`data:${mime};base64,${base64}`}}
+        ]}
+      ],
+      temperature: params.temperature,
+      max_tokens: params.maxTokens,
+      top_p: params.topP,
+      stream: false
+    };
+    const resp = await fetch(url, {method:'POST', headers, body:JSON.stringify(body)});
+    const data = await resp.json();
+    if(data.error) throw new Error(data.error.message || 'LM Studio error');
+    return data.choices?.[0]?.message?.content?.trim() || '';
+  }
+
+  if(provider.id === 'ollama'){
+    const url = params.endpoint || provider.endpoint;
+    const headers = {'Content-Type': 'application/json'};
+    const body = {
+      model,
+      messages: [
+        {role:'system', content:systemPrompt},
+        {role:'user', content:userPrompt, images:[base64]}
+      ],
+      options: {
+        temperature: params.temperature,
+        num_predict: params.maxTokens,
+        top_p: params.topP
+      },
+      stream: false
+    };
+    const resp = await fetch(url, {method:'POST', headers, body:JSON.stringify(body)});
+    const data = await resp.json();
+    if(data.error) throw new Error(data.error || 'Ollama error');
+    return data.message?.content?.trim() || '';
+  }
+
+  throw new Error('Unknown provider');
+}
+
+/* ---------- Auto-fill heuristics ---------- */
+$('autoBtn').onclick = ()=>{
+  const text = $('rawtext').value || '';
+  const email = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  const phone = text.match(/(\+?\d[\d\s().-]{7,}\d)/);
+  const amount = text.match(/[$€£₹¥]\s?\d[\d,]*(\.\d+)?/);
+  const date = text.match(/\b\d{1,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}\b/);
+  const map = {Email:email?.[0]||'', Phone:phone?.[1]||phone?.[0]||'', Amount:amount?.[0]||'', Date:date?.[0]||''};
+  fields.forEach((f,i)=>{ if(map[f.name]!==undefined && map[f.name]){ fields[i].value=map[f.name]; }});
+  renderFields();
+  toast('Auto-filled matching fields — check the values');
+};
+
+/* ---------- Fields CRUD ---------- */
+$('addFieldBtn').onclick = ()=>{
+  const name = prompt('Field name:');
+  if(name){ fields.push({name, def:'', value:''}); renderFields(); }
+};
+$('clearBtn').onclick = ()=>{ fields.forEach(f=>f.value=''); renderFields(); };
+
+/* ---------- Database ---------- */
+function buildRecord(){
+  return {
+    id: editingId || Date.now().toString(36),
+    created: new Date().toISOString(),
+    image: currentImageData || null,
+    imageName: currentImageName || '',
+    fields: Object.fromEntries(fields.map(f=>[f.name, f.value||'']))
+  };
+}
+function saveRecord(){
+  const rec = buildRecord();
+  const idx = db.findIndex(r=>r.id===rec.id);
+  if(idx>=0) db[idx]=rec; else db.push(rec);
+  editingId=null;
+  saveDB(); renderRecords();
+  return rec;
+}
+$('saveBtn').onclick = ()=>{ saveRecord(); toast('Record saved ('+db.length+' total)'); };
+$('printBtn').onclick = printForm;
+
+$('exportBtn').onclick = ()=>{
+  const blob = new Blob([JSON.stringify(db,null,2)],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='ocr_database.json';
+  a.click();
+  toast('Database exported');
+};
+$('importBtn').onclick = ()=> $('importFile').click();
+$('importFile').onchange = e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=()=>{
+    try{
+      const d=JSON.parse(r.result);
+      if(!Array.isArray(d)) throw 0;
+      db=d; saveDB(); renderRecords(); toast('Imported '+d.length+' records');
+    }catch(err){ toast('Invalid JSON file'); }
+  };
+  r.readAsText(f);
+  e.target.value='';
+};
+
+function saveDB(){ localStorage.setItem('ocr_db', JSON.stringify(db)); }
+
+/* ---------- Auto-Log ---------- */
+function addLog(text){
+  logs.unshift({time:new Date().toISOString(), image:currentImageName||'', words:text.trim()? text.trim().split(/\s+/).length:0, text:text});
+  logs = logs.slice(0,200);
+  localStorage.setItem('ocr_logs', JSON.stringify(logs));
+  renderLogs();
+}
+function renderLogs(){
+  const box=$('logs');
+  if(!box) return;
+  box.innerHTML='';
+  if(!logs.length){ box.innerHTML='<p class="hint">No OCR runs yet.</p>'; return; }
+  logs.slice(0,30).forEach(l=>{
+    const div=document.createElement('div');
+    div.className='rec';
+    div.style.alignItems='flex-start';
+    div.innerHTML=`<div style="min-width:0">
+      <div style="font-size:12px;font-weight:600">${esc(l.image||'image')} · ${l.words} words</div>
+      <div class="meta">${new Date(l.time).toLocaleString()}</div>
+      <div style="font-size:12px;color:#374151;margin-top:4px;white-space:pre-wrap;max-height:70px;overflow:hidden">${esc(l.text.slice(0,400))}</div>
+    </div>`;
+    box.appendChild(div);
+  });
+}
+$('autoLog').onchange = e=>{ autoLog=e.target.checked; localStorage.setItem('ocr_autolog', autoLog?'true':'false'); };
+
+function renderRecords(){
+  const box=$('records');
+  box.innerHTML='';
+  if(!db.length){ box.innerHTML='<p class="hint">No records yet.</p>'; return; }
+  db.slice().reverse().forEach(r=>{
+    const div=document.createElement('div');
+    div.className='rec';
+    const first = r.fields['Full Name'] || r.fields['Company'] || r.imageName || r.id;
+    div.innerHTML=`<div class="info"><b>${esc(first)}</b><div class="meta">${new Date(r.created).toLocaleString()} · ${Object.keys(r.fields).length} fields</div></div>
+      <div class="rec-actions">
+        <button class="mini secondary" data-load="${r.id}">Edit</button>
+        <button class="mini ghost" data-del="${r.id}">✕</button>
+      </div>`;
+    box.appendChild(div);
+    div.querySelector('[data-load]').onclick=()=>loadRecord(r);
+    div.querySelector('[data-del]').onclick=()=>{ db=db.filter(x=>x.id!==r.id); saveDB(); renderRecords(); toast('Deleted'); };
+  });
+}
+
+function loadRecord(r){
+  fields = fieldsDef.map(d=>{ return {...d, value:(r.fields[d.name]||'')}; });
+  const extra = Object.keys(r.fields).filter(k=>!fieldsDef.some(d=>d.name===k));
+  extra.forEach(k=>fields.push({name:k, def:'', value:r.fields[k]}));
+  if(r.image){ currentImageData=r.image; $('preview').src=r.image; $('preview').style.display='block'; }
+  editingId=r.id;
+  renderFields();
+  toast('Loaded record — edit & save to update');
+}
+
+/* ---------- Print ---------- */
+function printForm(){
+  const area=$('printArea');
+  const rows = fields.filter(f=>f.value).map(f=>`
+    <div class="pf-row"><div class="pf-label">${esc(f.name)}</div><div class="pf-value">${esc(f.value)}</div></div>`).join('');
+  area.innerHTML = `
+    <div class="noPrint" style="text-align:right"><button class="ghost" onclick="window.print()" style="cursor:pointer">🖨 Print</button></div>
+    <style>
+      .pf-head{text-align:center;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:16px}
+      .pf-head h1{margin:0;font-size:22px}
+      .pf-head p{margin:2px 0 0;font-size:12px;color:#555}
+      .pf-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px}
+      .pf-row{display:flex;flex-direction:column;border-bottom:1px solid #ccc;padding:4px 2px}
+      .pf-label{font-size:10px;text-transform:uppercase;letter-spacing:.5px;color:#666;font-weight:600}
+      .pf-value{font-size:15px;min-height:20px}
+      .pf-full{grid-column:1/-1}
+      .pf-img{max-width:100%;max-height:180px;margin:0 auto 16px;display:block}
+    </style>
+    <div class="pf-head"><h1>Extracted Record</h1><p>Generated from ${esc(currentImageName||'image')} · ${new Date().toLocaleString()}</p></div>
+    ${currentImageData?`<img class="pf-img" src="${currentImageData}">`:''}
+    <div class="pf-grid">${rows||'<p style="grid-column:1/-1;color:#999">No fields filled yet.</p>'}</div>`;
+  area.style.display='block';
+  window.print();
+  area.style.display='none';
+}
+
+/* ---------- Sidebar: Provider List ---------- */
+function renderProviderList(){
+  const box = $('providerList');
+  box.innerHTML = '';
+  Object.values(PROVIDERS).forEach(p=>{
+    const active = activeProviderId === p.id;
+    const params = providerParams[p.id] || {};
+    const hasKey = p.id==='tesseract' || params.apiKey || ['lmstudio','ollama'].includes(p.id);
+    const card = document.createElement('div');
+    card.className = 'provider-card' + (active?' active':'');
+    card.innerHTML = `
+      <div class="provider-row">
+        <input type="radio" class="provider-radio" name="provider" value="${p.id}" ${active?'checked':''} onchange="setProvider('${p.id}')">
+        <div class="provider-info">
+          <div class="provider-name">${esc(p.name)}</div>
+          <div class="provider-model">${esc(p.description)}</div>
+        </div>
+        <span class="provider-status ${hasKey?'ready':'warning'}">${p.id==='tesseract'?'Ready':(hasKey?'Configured':'Needs API key')}</span>
+      </div>
+    `;
+    box.appendChild(card);
+  });
+}
+
+function setProvider(id){
+  activeProviderId = id;
+  localStorage.setItem('ocr_activeProvider', id);
+  renderProviderList();
+  renderProviderParams();
+  toast('Provider: ' + PROVIDERS[id].name);
+}
+
+/* ---------- Sidebar: Provider Parameters ---------- */
+function renderProviderParams(){
+  const box = $('providerParams');
+  const provider = PROVIDERS[activeProviderId];
+  const params = providerParams[provider.id] || {};
+  if(!provider.paramSchema.length){
+    box.innerHTML = '<p class="hint">No parameters for this provider.</p>';
+    return;
+  }
+  let html = '';
+  provider.paramSchema.forEach(param=>{
+    const val = params[param.key] ?? param.default;
+    if(param.type === 'range'){
+      html += `<div class="param-row">
+        <label>${esc(param.label)}</label>
+        <div style="display:flex;align-items:center;gap:8px;flex:1">
+          <input type="range" min="${param.min}" max="${param.max}" step="${param.step}" value="${val}"
+            oninput="updateParam('${provider.id}','${param.key}',parseFloat(this.value)); this.nextElementSibling.textContent=this.value">
+          <span class="param-value">${val}</span>
+        </div>
+      </div>`;
+    }else if(param.type === 'number'){
+      html += `<div class="param-row">
+        <label>${esc(param.label)}</label>
+        <input type="number" min="${param.min}" max="${param.max}" step="${param.step}" value="${val}"
+          onchange="updateParam('${provider.id}','${param.key}',parseInt(this.value))">
+      </div>`;
+    }else if(param.type === 'password'){
+      html += `<div class="param-row">
+        <label>${esc(param.label)}</label>
+        <input type="password" value="${esc(val)}" placeholder="${param.placeholder||''}"
+          onchange="updateParam('${provider.id}','${param.key}',this.value)">
+        <div class="param-hint">Stored locally in browser only</div>
+      </div>`;
+    }else if(param.type === 'text'){
+      html += `<div class="param-row">
+        <label>${esc(param.label)}</label>
+        <input type="text" value="${esc(val)}" placeholder="${param.placeholder||''}"
+          onchange="updateParam('${provider.id}','${param.key}',this.value)">
+      </div>`;
+    }else if(param.type === 'select'){
+      html += `<div class="param-row">
+        <label>${esc(param.label)}</label>
+        <select onchange="updateParam('${provider.id}','${param.key}',this.value)">
+          ${provider.models.map(m=>`<option value="${esc(m.id)}" ${m.id===val?'selected':''}>${esc(m.name)}</option>`).join('')}
+        </select>
+      </div>`;
+    }
+  });
+  
+  // Add test connection & fetch models buttons for API providers
+  const needsKey = ['gemini','openai','anthropic','openrouter'].includes(provider.id);
+  const isLocal = ['lmstudio','ollama'].includes(provider.id);
+  if(needsKey || isLocal){
+    html += `<div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap">
+      <button class="secondary" onclick="testConnection('${provider.id}')" style="flex:1;min-width:130px">
+        <span id="testBtnText_${provider.id}">Test Connection</span>
+        <span id="testBtnSpinner_${provider.id}" style="display:none">⟳ Testing...</span>
+      </button>
+      <button class="ghost" onclick="fetchModels('${provider.id}')" style="flex:1;min-width:130px">
+        <span id="fetchBtnText_${provider.id}">List Models</span>
+        <span id="fetchBtnSpinner_${provider.id}" style="display:none">⟳ Loading...</span>
+      </button>
+    </div>
+    <div id="connectionResult_${provider.id}" style="margin-top:10px;min-height:20px"></div>
+    <div id="modelsList_${provider.id}" style="margin-top:10px;display:none"></div>`;
+  }
+  box.innerHTML = html;
+}
+
+function updateParam(providerId, key, value){
+  if(!providerParams[providerId]) providerParams[providerId] = {};
+  providerParams[providerId][key] = value;
+  saveProviderParams();
+  if(key === 'model') toast('Model: ' + value);
+}
+
+/* ---------- Connection Test & Model Fetching ---------- */
+async function testConnection(providerId){
+  const provider = PROVIDERS[providerId];
+  const params = providerParams[providerId] || {};
+  const btnText = $(`testBtnText_${providerId}`);
+  const btnSpinner = $(`testBtnSpinner_${providerId}`);
+  const resultDiv = $(`connectionResult_${providerId}`);
+  
+  btnText.style.display = 'none';
+  btnSpinner.style.display = 'inline';
+  resultDiv.innerHTML = '';
+  
+  try{
+    let ok = false;
+    let message = '';
+    
+    if(providerId === 'gemini'){
+      const url = `${provider.endpoint}?key=${params.apiKey}`;
+      const resp = await fetch(url, {method:'GET'});
+      const data = await resp.json();
+      ok = !data.error;
+      message = ok ? `Connected ✓ (${data.models?.length || '?'} models available)` : `Failed: ${data.error?.message || 'Unknown error'}`;
+    }else if(providerId === 'openai'){
+      const url = 'https://api.openai.com/v1/models';
+      const resp = await fetch(url, {headers:{'Authorization': `Bearer ${params.apiKey}`}});
+      const data = await resp.json();
+      ok = !data.error;
+      message = ok ? `Connected ✓ (${data.data?.length || '?'} models available)` : `Failed: ${data.error?.message || 'Unknown error'}`;
+    }else if(providerId === 'anthropic'){
+      // Anthropic doesn't have a list models endpoint, test with a minimal request
+      const url = provider.endpoint;
+      const resp = await fetch(url, {
+        method:'POST',
+        headers:{'Content-Type':'application/json','x-api-key':params.apiKey,'anthropic-version':'2023-06-01'},
+        body:JSON.stringify({model:params.model||provider.defaultModel, max_tokens:1, messages:[{role:'user', content:'Hi'}]})
+      });
+      const data = await resp.json();
+      ok = !data.error;
+      message = ok ? 'Connected ✓ (API key valid)' : `Failed: ${data.error?.message || 'Unknown error'}`;
+    }else if(providerId === 'openrouter'){
+      const url = 'https://openrouter.ai/api/v1/models';
+      const resp = await fetch(url, {headers:{'Authorization': `Bearer ${params.apiKey}`}});
+      const data = await resp.json();
+      ok = !data.error;
+      message = ok ? `Connected ✓ (${data.data?.length || '?'} models available)` : `Failed: ${data.error?.message || 'Unknown error'}`;
+    }else if(providerId === 'lmstudio'){
+      const url = (params.endpoint || provider.endpoint).replace('/chat/completions','/models');
+      const resp = await fetch(url, {method:'GET'});
+      const data = await resp.json();
+      ok = !data.error && Array.isArray(data.data);
+      message = ok ? `Connected ✓ (${data.data?.length || '?'} models loaded)` : `Failed: ${data.error?.message || 'Server not responding'}`;
+    }else if(providerId === 'ollama'){
+      const url = (params.endpoint || provider.endpoint).replace('/api/chat','/api/tags');
+      const resp = await fetch(url, {method:'GET'});
+      const data = await resp.json();
+      ok = !data.error && Array.isArray(data.models);
+      message = ok ? `Connected ✓ (${data.models?.length || '?'} models available)` : `Failed: ${data.error || 'Server not responding'}`;
+    }
+    
+    resultDiv.innerHTML = `<div class="hint" style="color:${ok?'var(--ok)':'var(--warn)'};font-weight:500">${esc(message)}</div>`;
+    if(ok) toast(provider.name + ': Connection OK');
+    else toast(provider.name + ': Connection failed');
+  }catch(err){
+    resultDiv.innerHTML = `<div class="hint" style="color:var(--warn);font-weight:500">Error: ${esc(err.message)}</div>`;
+    toast('Test failed: ' + err.message);
+  }finally{
+    btnText.style.display = 'inline';
+    btnSpinner.style.display = 'none';
+  }
+}
+
+async function fetchModels(providerId){
+  const provider = PROVIDERS[providerId];
+  const params = providerParams[providerId] || {};
+  const btnText = $(`fetchBtnText_${providerId}`);
+  const btnSpinner = $(`fetchBtnSpinner_${providerId}`);
+  const listDiv = $(`modelsList_${providerId}`);
+  
+  btnText.style.display = 'none';
+  btnSpinner.style.display = 'inline';
+  listDiv.style.display = 'block';
+  listDiv.innerHTML = '<div class="hint">Loading models...</div>';
+  
+  try{
+    let models = [];
+    
+    if(providerId === 'gemini'){
+      const url = `${provider.endpoint}?key=${params.apiKey}`;
+      const resp = await fetch(url, {method:'GET'});
+      const data = await resp.json();
+      if(data.models){
+        models = data.models.filter(m=>m.supportedGenerationMethods?.includes('generateContent')).map(m=>({
+          id:m.name.replace('models/',''),
+          name:m.displayName || m.name.replace('models/','')
+        }));
+      }
+    }else if(providerId === 'openai'){
+      const url = 'https://api.openai.com/v1/models';
+      const resp = await fetch(url, {headers:{'Authorization': `Bearer ${params.apiKey}`}});
+      const data = await resp.json();
+      if(data.data){
+        models = data.data.filter(m=>m.id.includes('gpt') || m.id.includes('o1') || m.id.includes('vision')).map(m=>({
+          id:m.id, name:m.id
+        }));
+      }
+    }else if(providerId === 'anthropic'){
+      // Anthropic doesn't have a models endpoint, use known models
+      models = [
+        {id:'claude-3-5-sonnet-20241022', name:'Claude 3.5 Sonnet (best)'},
+        {id:'claude-3-5-haiku-20241022', name:'Claude 3.5 Haiku (fast)'},
+        {id:'claude-3-opus-20240229', name:'Claude 3 Opus'},
+        {id:'claude-3-sonnet-20240229', name:'Claude 3 Sonnet'},
+        {id:'claude-3-haiku-20240307', name:'Claude 3 Haiku'}
+      ];
+    }else if(providerId === 'openrouter'){
+      const url = 'https://openrouter.ai/api/v1/models';
+      const resp = await fetch(url, {headers:{'Authorization': `Bearer ${params.apiKey}`}});
+      const data = await resp.json();
+      if(data.data){
+        models = data.data.filter(m=>m.architecture?.modality?.includes('image') || m.id.includes('vision') || m.id.includes('vl') || m.id.includes('gemini') || m.id.includes('llama') || m.id.includes('qwen') || m.id.includes('nemotron')).map(m=>({
+          id:m.id, name:`${m.name || m.id} ${m.pricing?.prompt?'($'+(m.pricing.prompt*1e6).toFixed(2)+'/M tokens)':''}`
+        }));
+      }
+    }else if(providerId === 'lmstudio'){
+      const url = (params.endpoint || provider.endpoint).replace('/chat/completions','/models');
+      const resp = await fetch(url, {method:'GET'});
+      const data = await resp.json();
+      if(data.data){
+        models = data.data.map(m=>({id:m.id, name:m.id}));
+      }
+    }else if(providerId === 'ollama'){
+      const url = (params.endpoint || provider.endpoint).replace('/api/chat','/api/tags');
+      const resp = await fetch(url, {method:'GET'});
+      const data = await resp.json();
+      if(data.models){
+        models = data.models.map(m=>({id:m.name, name:`${m.name} (${(m.size/1e9).toFixed(1)}GB)`}));
+      }
+    }
+    
+    if(models.length === 0){
+      listDiv.innerHTML = '<div class="hint" style="color:var(--warn)">No models found or API returned empty list</div>';
+      return;
+    }
+    
+    // Update the provider's models array and refresh the select dropdown
+    provider.models = models;
+    
+    let html = `<div class="hint" style="color:var(--ok);font-weight:500;margin-bottom:8px">Found ${models.length} models — select one below:</div>
+      <div style="max-height:200px;overflow-y:auto">`;
+    models.forEach(m=>{
+      const selected = (params.model === m.id) ? 'style="background:#eff6ff"' : '';
+      html += `<div class="param-row" ${selected} onclick="selectModel('${providerId}','${esc(m.id)}')" style="cursor:pointer;padding:6px;border-radius:6px;margin:2px 0;transition:background .1s" onmouseover="this.style.background='#f0f4ff'" onmouseout="this.style.background=''">
+        <label style="margin:0;font-weight:500">${esc(m.name)}</label>
+        <span style="font-size:11px;color:var(--muted);font-family:monospace">${esc(m.id)}</span>
+      </div>`;
+    });
+    html += `</div>`;
+    listDiv.innerHTML = html;
+    
+    // Refresh the model dropdown in params
+    renderProviderParams();
+    toast(`Loaded ${models.length} models for ${provider.name}`);
+  }catch(err){
+    listDiv.innerHTML = `<div class="hint" style="color:var(--warn)">Error: ${esc(err.message)}</div>`;
+    toast('Fetch failed: ' + err.message);
+  }finally{
+    btnText.style.display = 'inline';
+    btnSpinner.style.display = 'none';
+  }
+}
+
+function selectModel(providerId, modelId){
+  updateParam(providerId, 'model', modelId);
+  toast('Model set to: ' + modelId);
+}
+
+/* ---------- Sidebar: Chat ---------- */
+function renderChat(){
+  const box = $('chatMessages');
+  box.innerHTML = '';
+  chatHistory.forEach(msg=>{
+    const div = document.createElement('div');
+    div.className = 'chat-msg ' + msg.role;
+    div.innerHTML = `
+      <div class="chat-bubble">${esc(msg.content)}</div>
+      <div class="msg-time">${new Date(msg.time).toLocaleTimeString()}</div>
+    `;
+    box.appendChild(div);
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
+async function sendChat(){
+  const input = $('chatInput');
+  const text = input.value.trim();
+  if(!text) return;
+  chatHistory.push({role:'user', content:text, time:new Date().toISOString()});
+  input.value = '';
+  renderChat();
+
+  const provider = PROVIDERS[activeProviderId];
+  if(!provider.supportsVision && activeProviderId !== 'tesseract'){
+    toast('Chat requires a vision provider');
+    chatHistory.push({role:'assistant', content:'Please select a vision-capable provider (Gemini, OpenAI, Anthropic, OpenRouter, LM Studio, or Ollama) to chat about images.', time:new Date().toISOString()});
+    renderChat();
+    return;
+  }
+
+  try{
+    let reply = '';
+    if(activeProviderId === 'tesseract'){
+      reply = 'Tesseract is local OCR only. Switch to an AI vision provider (Gemini, OpenAI, etc.) to chat about the image.';
+    }else{
+      const params = providerParams[provider.id] || {};
+      const apiKey = params.apiKey;
+      if(!apiKey && !['lmstudio','ollama'].includes(provider.id)) throw new Error('API key required');
+      const model = params.model || provider.defaultModel;
+      const base64 = currentImageData ? currentImageData.split(',')[1] : null;
+      const mime = currentImageData ? currentImageData.split(';')[0].split(':')[1] || 'image/jpeg' : null;
+
+      const messages = [
+        {role:'system', content:'You are a helpful assistant analyzing an image. The user has extracted text from it. Answer questions about the image content, help refine extraction, or explain details.'}
+      ];
+      chatHistory.slice(-6).forEach(m=>{
+        if(m.role !== 'system') messages.push({role:m.role, content:m.content});
+      });
+
+      const lastMsg = messages[messages.length-1];
+      if(base64 && mime && provider.supportsVision){
+        if(['openai','openrouter','lmstudio'].includes(provider.id)){
+          lastMsg.content = [
+            {type:'text', text:lastMsg.content},
+            {type:'image_url', image_url:{url:`data:${mime};base64,${base64}`, detail:'high'}}
+          ];
+        }else if(provider.id === 'anthropic'){
+          lastMsg.content = [
+            {type:'text', text:lastMsg.content},
+            {type:'image', source:{type:'base64', media_type:mime, data:base64}}
+          ];
+        }
+      }
+
+      reply = await callChatAPI(provider, messages, params, base64, mime, model);
+    }
+    chatHistory.push({role:'assistant', content:reply, time:new Date().toISOString()});
+    renderChat();
+  }catch(err){
+    chatHistory.push({role:'assistant', content:'Error: '+err.message, time:new Date().toISOString()});
+    renderChat();
+    toast('Chat error: '+err.message);
+  }
+}
+
+async function callChatAPI(provider, messages, params, base64, mime, model){
+  if(provider.id === 'gemini'){
+    const url = `${provider.endpoint}/${model}:generateContent?key=${params.apiKey}`;
+    const contents = messages.map(m=>{
+      if(typeof m.content === 'string') return {role:m.role==='assistant'?'model':'user', parts:[{text:m.content}]};
+      return {role:m.role==='assistant'?'model':'user', parts:m.content.map(c=>c.type==='text'?{text:c.text}:{inline_data:{mime_type:mime,data:base64}})};
+    });
+    const body = {contents, generationConfig:{temperature:params.temperature,maxOutputTokens:params.maxTokens,topP:params.topP}};
+    const resp = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const data = await resp.json();
+    if(data.error) throw new Error(data.error.message);
+    return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+  }
+
+  if(['openai','openrouter','lmstudio'].includes(provider.id)){
+    const url = provider.id==='lmstudio' ? (params.endpoint||provider.endpoint) : provider.endpoint;
+    const headers = {'Content-Type':'application/json'};
+    if(params.apiKey) headers['Authorization'] = `Bearer ${params.apiKey}`;
+    if(provider.id==='openrouter'){ headers['HTTP-Referer']=window.location.origin; headers['X-Title']='PhotoOCR'; }
+    const body = {model, messages, temperature:params.temperature, max_tokens:params.maxTokens, top_p:params.topP, stream:false};
+    const resp = await fetch(url, {method:'POST', headers, body:JSON.stringify(body)});
+    const data = await resp.json();
+    if(data.error) throw new Error(data.error.message);
+    return data.choices?.[0]?.message?.content?.trim() || '';
+  }
+
+  if(provider.id === 'anthropic'){
+    const url = provider.endpoint;
+    const headers = {'Content-Type':'application/json','x-api-key':params.apiKey,'anthropic-version':'2023-06-01'};
+    const sys = messages.find(m=>m.role==='system')?.content || '';
+    const msgs = messages.filter(m=>m.role!=='system');
+    const body = {model, system:sys, messages:msgs, max_tokens:params.maxTokens, temperature:params.temperature, top_p:params.topP};
+    const resp = await fetch(url, {method:'POST', headers, body:JSON.stringify(body)});
+    const data = await resp.json();
+    if(data.error) throw new Error(data.error.message);
+    return data.content?.[0]?.text?.trim() || '';
+  }
+
+  if(provider.id === 'ollama'){
+    const url = params.endpoint || provider.endpoint;
+    const body = {model, messages:messages.filter(m=>m.role!=='system'), options:{temperature:params.temperature,num_predict:params.maxTokens,top_p:params.topP}, stream:false};
+    if(base64 && mime) body.messages[body.messages.length-1].images = [base64];
+    const resp = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const data = await resp.json();
+    if(data.error) throw new Error(data.error);
+    return data.message?.content?.trim() || '';
+  }
+  throw new Error('Unknown provider for chat');
+}
+
+/* ---------- Text → JSON Extraction ---------- */
+const JSON_EXTRACT_PROMPT = `Act as a precise data extraction engine. Extract all relevant information from the provided text and output ONLY a valid, raw JSON object according to the target schema defined below.
+
+TARGET JSON SCHEMA:
+{
+  "entity_name": "String - Main subject or entity name",
+  "dates": {
+    "primary_date": "String (YYYY-MM-DD format if available)",
+    "secondary_date": "String or null"
+  },
+  "vehicle_info": {
+    "vin": "String or null - 17-character vehicle identification number",
+    "make": "String or null",
+    "model": "String or null",
+    "year": "Integer or null",
+    "license_plate": "String or null"
+  },
+  "metrics": {
+    "total_amount": 0.0,
+    "currency": "String (e.g. USD, EUR)"
+  },
+  "line_items": [
+    {
+      "item_name": "String",
+      "quantity": 0,
+      "unit_price": 0.0
+    }
+  ],
+  "contact_info": {
+    "email": "String or null",
+    "phone": "String or null"
+  }
+}
+
+EXTRACTION RULES:
+1. Strict JSON Output: Return strictly raw JSON. Do not include introductory text, conversational chatter, or explanations.
+2. Missing Data: If a field from the schema is not present in the text, set its value to null. Never guess or hallucinate missing data.
+3. Type Enforcement: Ensure numbers are output as numeric types (e.g., 50.5), booleans as true/false, and text strings enclosed in double quotes.
+4. Multilingual Translation: Translate key names or extracted values into English if the source text is in another language.
+5. VIN Detection: Carefully scan for a 17-character VIN (letters I, O, Q excluded) such as patterns like 4-character + 10-digit + 3-character. Place it under vehicle_info.vin. Never fill it from part numbers or model codes.
+6. Vehicle Fields: Extract make, model, year, and license plate if clearly identifiable. Put unknowns as null.`;
+
+async function extractJSON(){
+  const text = $('rawtext').value.trim();
+  if(!text){ toast('No text to extract. Run OCR first'); return; }
+  
+  const provider = PROVIDERS[activeProviderId];
+  if(provider.id === 'tesseract'){
+    toast('Switch to an AI provider (Gemini, OpenAI, etc.) for JSON extraction');
+    return;
+  }
+  
+  const btn = $('jsonBtn');
+  btn.disabled = true;
+  const orig = btn.textContent;
+  btn.textContent = 'Extracting…';
+  
+  try{
+    const params = providerParams[provider.id] || {};
+    if(!params.apiKey && !['lmstudio','ollama'].includes(provider.id)) throw new Error('API key required for ' + provider.name);
+    const model = params.model || provider.defaultModel;
+    
+    const messages = [
+      {role:'system', content:JSON_EXTRACT_PROMPT},
+      {role:'user', content:'INPUT TEXT:\n' + text}
+    ];
+    
+    const result = await callChatAPI(provider, messages, params, null, null, model);
+    const json = extractJSONObject(result);
+    if(!json) throw new Error('AI did not return valid JSON');
+    
+    $('jsonOutput').value = JSON.stringify(json, null, 2);
+    $('jsonResult').style.display = 'block';
+    toast('JSON extracted ✓');
+  }catch(err){
+    toast('JSON error: ' + err.message);
+    $('jsonOutput').value = 'Error: ' + err.message;
+    $('jsonResult').style.display = 'block';
+  }finally{
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+function extractJSONObject(text){
+  try{
+    const direct = JSON.parse(text);
+    if(direct && typeof direct === 'object') return direct;
+  }catch(e){}
+  const m = text.match(/\{[\s\S]*\}/);
+  if(m){
+    try{ return JSON.parse(m[0]); }catch(e){}
+  }
+  return null;
+}
+
+function copyJSON(){
+  const out = $('jsonOutput');
+  if(!out.value){ toast('Nothing to copy'); return; }
+  navigator.clipboard.writeText(out.value).then(()=>toast('JSON copied ✓')).catch(()=>{
+    out.select();
+    document.execCommand('copy');
+    toast('JSON copied ✓');
+  });
+}
+
+function fillFieldsFromJSON(){
+  const out = $('jsonOutput');
+  if(!out.value){ toast('No JSON to fill from. Run "Text → JSON" first'); return; }
+  let json;
+  try{ json = JSON.parse(out.value); }catch(e){ toast('Invalid JSON'); return; }
+
+  const setField = (name, value)=>{
+    if(value === null || value === undefined || value === '') return;
+    const idx = fields.findIndex(f=>f.name===name);
+    if(idx>=0){ fields[idx].value = String(value); }
+  };
+  const ensureField = (name)=>{
+    if(!fields.some(f=>f.name===name)){ fields.push({name, def:'', value:''}); }
+  };
+
+  setField('Entity Name', json.entity_name);
+  setField('Primary Date', json.dates?.primary_date);
+  setField('Secondary Date', json.dates?.secondary_date);
+  setField('Total Amount', json.metrics?.total_amount);
+  setField('Currency', json.metrics?.currency);
+  setField('Email', json.contact_info?.email);
+  setField('Phone', json.contact_info?.phone);
+
+  setField('VIN', json.vehicle_info?.vin);
+  setField('Make', json.vehicle_info?.make);
+  setField('Model', json.vehicle_info?.model);
+  setField('Year', json.vehicle_info?.year);
+  setField('License Plate', json.vehicle_info?.license_plate);
+
+  if(Array.isArray(json.line_items)){
+    json.line_items.slice(0,20).forEach((item, i)=>{
+      const n = i + 1;
+      const name = ensureField(`Item ${n} Name`), qty = ensureField(`Item ${n} Qty`), price = ensureField(`Item ${n} Price`);
+      setField(`Item ${n} Name`, item.item_name);
+      setField(`Item ${n} Qty`, item.quantity);
+      setField(`Item ${n} Price`, item.unit_price);
+    });
+  }
+
+  renderFields();
+  toast('Fields filled from JSON — check the values');
+}
+
+/* ---------- Sidebar Toggle ---------- */
+function toggleSidebar(){
+  const sb = $('sidebar');
+  const isMobile = window.innerWidth <= 1100;
+  if(isMobile){
+    sb.classList.toggle('open');
+  }else{
+    sb.classList.toggle('collapsed');
+  }
+}
+function toggleSection(btn, contentId){
+  btn.classList.toggle('collapsed');
+  $(contentId).classList.toggle('collapsed');
+}
+
+/* ---------- Init ---------- */
+loadProviderParams();
+$('autoLog').checked = autoLog;
+renderFields();
+renderText();
+renderRecords();
+renderLogs();
+renderProviderList();
+renderProviderParams();
+renderChat();
+
+</script>
+</body>
+</html>
