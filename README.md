@@ -9,3 +9,5 @@ Placeholder project for OCR functionality.
 ## Getting Started
 
 (To be added)
+
+Auto-push test
