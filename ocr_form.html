@@ -1233,6 +1233,7 @@ $('ocrBtn').onclick = async ()=>{
       text = await callVisionAPI(provider, currentImageData);
     }
     viewMode = 'words';
+    rawText = text;
     $('rawtext').value = text;
     $('rawtext').style.display='none';
     const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
