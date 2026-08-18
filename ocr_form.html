@@ -1049,8 +1049,15 @@ function toast(msg){
 function saveProviderParams(){ localStorage.setItem('ocr_providerParams', JSON.stringify(providerParams)); }
 function loadProviderParams(){
   const saved = JSON.parse(localStorage.getItem('ocr_providerParams') || '{}');
-  Object.keys(providerParams).forEach(k=>{ if(saved[k]) providerParams[k] = {...providerParams[k], ...saved[k]}; });
+  const staleModels = ['gemini-1.5-flash','gemini-1.5-pro','gemini-2.0-flash-exp','google/gemini-2.0-flash-exp:free','nvidia/nemotron-3-ultra'];
+  Object.keys(providerParams).forEach(k=>{
+    if(saved[k]){
+      if(staleModels.includes(saved[k].model)) delete saved[k].model;
+      providerParams[k] = {...providerParams[k], ...saved[k]};
+    }
+  });
   activeProviderId = localStorage.getItem('ocr_activeProvider') || 'tesseract';
+  saveProviderParams();
 }
 
 /* ---------- Tab Switching ---------- */
