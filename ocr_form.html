@@ -1009,6 +1009,23 @@ const PROVIDERS = {
       {key:'maxTokens', label:'Max Tokens', type:'number', min:100, max:8192, step:100, default:2048},
       {key:'topP', label:'Top P', type:'range', min:0, max:1, step:0.05, default:0.95}
     ]
+  },
+  googleVision: {
+    id: 'googleVision',
+    name: 'Google Cloud Vision',
+    description: "Google's dedicated OCR API — best accuracy for documents, receipts, handwriting, and complex layouts.",
+    endpoint: 'https://vision.googleapis.com/v1/images:annotate',
+    models: [
+      {id:'DOCUMENT_TEXT_DETECTION', name:'Document Text Detection (dense, detailed)'},
+      {id:'TEXT_DETECTION', name:'Text Detection (fast, general)'}
+    ],
+    defaultModel: 'DOCUMENT_TEXT_DETECTION',
+    supportsVision: true,
+    paramSchema: [
+      {key:'apiKey', label:'API Key', type:'password', placeholder:'AIza... from Google Cloud Console', default:''},
+      {key:'model', label:'Feature', type:'select', default:'DOCUMENT_TEXT_DETECTION'},
+      {key:'languageHints', label:'Language Hints', type:'text', placeholder:'e.g. en, ar, fr (optional)', default:''}
+    ]
   }
 };
 
@@ -1032,7 +1049,8 @@ let providerParams = {
   anthropic: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'claude-3-5-sonnet-20241022'},
   openrouter: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'openai/gpt-4o-mini'},
   lmstudio: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'llava-v1.6-mistral-7b', endpoint:'http://localhost:1234/v1/chat/completions'},
-  ollama: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'llava:latest', endpoint:'http://localhost:11434/api/chat'}
+  ollama: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'llava:latest', endpoint:'http://localhost:11434/api/chat'},
+  googleVision: {apiKey:'', model:'DOCUMENT_TEXT_DETECTION', languageHints:''}
 };
 let chatHistory = [];
 
@@ -1391,6 +1409,30 @@ Do not add commentary — only the extracted content.`;
     return data.message?.content?.trim() || '';
   }
 
+  if(provider.id === 'googleVision'){
+    const url = `${provider.endpoint}?key=${apiKey}`;
+    const featureType = params.model || provider.defaultModel;
+    const reqBody = {
+      requests: [{
+        image: {content: base64},
+        features: [{type: featureType, maxResults: 1}]
+      }]
+    };
+    if(params.languageHints){
+      const hints = params.languageHints.split(',').map(s=>s.trim()).filter(Boolean);
+      if(hints.length) reqBody.requests[0].imageContext = {languageHints: hints};
+    }
+    const resp = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(reqBody)});
+    const data = await resp.json();
+    if(data.error) throw new Error(data.error.message || 'Vision API error');
+    const annotation = data.responses?.[0];
+    if(!annotation) throw new Error('No response from Vision API');
+    if(annotation.error) throw new Error(annotation.error.message || 'Vision API error on image');
+    const text = annotation.fullTextAnnotation?.text || '';
+    if(!text) throw new Error('No text detected in image');
+    return text;
+  }
+
   throw new Error('Unknown provider');
 }
 
@@ -1623,7 +1665,7 @@ function renderProviderParams(){
     }
   });
   
-  const needsKey = ['gemini','openai','anthropic','openrouter'].includes(provider.id);
+  const needsKey = ['gemini','openai','anthropic','openrouter','googleVision'].includes(provider.id);
   const isLocal = ['lmstudio','ollama'].includes(provider.id);
   if(needsKey || isLocal){
     html += `<div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line);display:flex;gap:8px;flex-wrap:wrap">
@@ -1705,6 +1747,15 @@ async function testConnection(providerId){
       const data = await resp.json();
       ok = !data.error && Array.isArray(data.models);
       message = ok ? `Connected (${data.models?.length || '?'} models available)` : `Failed: ${data.error || 'Server not responding'}`;
+    }else if(providerId === 'googleVision'){
+      const testImg = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const url = `${provider.endpoint}?key=${params.apiKey}`;
+      const resp = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({requests:[{image:{content:testImg},features:[{type:'TEXT_DETECTION',maxResults:1}]}]})
+      });
+      const data = await resp.json();
+      ok = !data.error && data.responses;
+      message = ok ? 'Connected (API key valid, Vision API enabled)' : `Failed: ${data.error?.message || data.responses?.[0]?.error?.message || 'Unknown error'}`;
     }
     
     resultDiv.innerHTML = `<div class="hint" style="color:${ok?'var(--ok)':'var(--warn)'};font-weight:500">${esc(message)}</div>`;
@@ -1857,6 +1908,8 @@ async function sendChat(){
     let reply = '';
     if(activeProviderId === 'tesseract'){
       reply = 'Tesseract is local OCR only. Switch to an AI vision provider (Gemini, OpenAI, etc.) to chat about the image.';
+    }else if(activeProviderId === 'googleVision'){
+      reply = 'Google Cloud Vision is an OCR-only API. Switch to Gemini, OpenAI, etc. to chat about the image.';
     }else{
       const params = providerParams[provider.id] || {};
       const apiKey = params.apiKey;
@@ -1997,6 +2050,10 @@ async function extractJSON(){
   const provider = PROVIDERS[activeProviderId];
   if(provider.id === 'tesseract'){
     toast('Switch to an AI provider (Gemini, OpenAI, etc.) for JSON extraction');
+    return;
+  }
+  if(provider.id === 'googleVision'){
+    toast('Google Cloud Vision is OCR-only. Switch to an AI provider for JSON extraction');
     return;
   }
   
