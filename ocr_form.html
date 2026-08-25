@@ -707,6 +707,12 @@ label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(-
   .field{grid-template-columns:1fr auto auto}
   .field .fl{grid-column:1/-1}
 }
+/* Examples panel */
+.example-card{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:8px;position:relative}
+.example-card textarea{width:100%;background:var(--surface);border:1px solid var(--line);border-radius:6px;color:var(--ink);padding:6px 8px;font-size:11px;font-family:ui-monospace,Menlo,Consolas,monospace;resize:vertical;min-height:48px;margin-top:4px}
+.example-card label{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+.example-card .delete-example{position:absolute;top:6px;right:6px;background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;padding:2px 6px;border-radius:4px}
+.example-card .delete-example:hover{color:var(--warn);background:var(--warn-soft)}
 </style>
 </head>
 <body>
@@ -841,6 +847,27 @@ label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(-
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
     </button>
     <div class="collapsible-content" id="providerParams"></div>
+  </div>
+
+  <div class="sidebar-section">
+    <button class="section-toggle" onclick="toggleSection(this,'examplesPanel')">
+      <span>Learning Examples</span>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+    </button>
+    <div class="collapsible-content" id="examplesPanel">
+      <div style="margin-bottom:12px">
+        <h5 style="font-size:12px;color:var(--muted);margin-bottom:6px">OCR Text Cleaning</h5>
+        <p style="font-size:11px;color:var(--muted);margin-bottom:8px">Add examples of how raw OCR text should be cleaned up</p>
+        <div id="ocrExamplesList"></div>
+        <button class="secondary mini" onclick="addOcrExample()" style="font-size:11px;padding:4px 10px">+ Add OCR Example</button>
+      </div>
+      <div style="border-top:1px solid var(--line);padding-top:12px">
+        <h5 style="font-size:12px;color:var(--muted);margin-bottom:6px">JSON Extraction</h5>
+        <p style="font-size:11px;color:var(--muted);margin-bottom:8px">Add examples of text → JSON output patterns</p>
+        <div id="jsonExamplesList"></div>
+        <button class="secondary mini" onclick="addJsonExample()" style="font-size:11px;padding:4px 10px">+ Add JSON Example</button>
+      </div>
+    </div>
   </div>
 </aside>
 
@@ -1052,6 +1079,8 @@ let providerParams = {
   ollama: {temperature:0.1, maxTokens:2048, topP:0.95, apiKey:'', model:'llava:latest', endpoint:'http://localhost:11434/api/chat'},
   googleVision: {apiKey:'', model:'DOCUMENT_TEXT_DETECTION', languageHints:''}
 };
+let ocrExamples = JSON.parse(localStorage.getItem('ocr_ocrExamples') || '[]');
+let jsonExamples = JSON.parse(localStorage.getItem('ocr_jsonExamples') || '[]');
 let chatHistory = [];
 
 const $ = id => document.getElementById(id);
@@ -1285,9 +1314,15 @@ async function callVisionAPI(provider, imageDataUrl){
   const base64 = imageDataUrl.split(',')[1];
   const mime = imageDataUrl.split(';')[0].split(':')[1] || 'image/jpeg';
 
-  const systemPrompt = `You are an expert document analysis AI. Extract ALL visible information from the image as completely and accurately as possible.
+  let systemPrompt = `You are an expert document analysis AI. Extract ALL visible information from the image as completely and accurately as possible.
 Return the result as raw text with clear structure. Include every word, number, date, name, field label, table data, checkboxes, and any structured details.
 Do not add commentary — only the extracted content.`;
+  if(ocrExamples.length > 0){
+    systemPrompt += '\n\nHere are examples of how to clean up and structure extracted text:\n';
+    ocrExamples.forEach((ex,i)=>{
+      if(ex.input && ex.output) systemPrompt += `\nExample ${i+1}:\nRaw input: ${ex.input}\nClean output: ${ex.output}\n`;
+    });
+  }
 
   const userPrompt = `Extract all text and structured data from this image.`;
 
@@ -2067,8 +2102,15 @@ async function extractJSON(){
     if(!params.apiKey && !['lmstudio','ollama'].includes(provider.id)) throw new Error('API key required for ' + provider.name);
     const model = params.model || provider.defaultModel;
     
+    let jsonPrompt = JSON_EXTRACT_PROMPT;
+    if(jsonExamples.length > 0){
+      jsonPrompt += '\n\nHere are examples of correct extractions:\n';
+      jsonExamples.forEach((ex,i)=>{
+        if(ex.input && ex.output) jsonPrompt += `\nExample ${i+1}:\nInput: ${ex.input}\nExpected Output: ${ex.output}\n`;
+      });
+    }
     const messages = [
-      {role:'system', content:JSON_EXTRACT_PROMPT},
+      {role:'system', content:jsonPrompt},
       {role:'user', content:'INPUT TEXT:\n' + text}
     ];
     
@@ -2154,6 +2196,66 @@ function fillFieldsFromJSON(){
   toast('Fields filled from JSON — check the values');
 }
 
+/* ---------- Learning Examples ---------- */
+function saveExamples(){
+  localStorage.setItem('ocr_ocrExamples', JSON.stringify(ocrExamples));
+  localStorage.setItem('ocr_jsonExamples', JSON.stringify(jsonExamples));
+}
+
+function addOcrExample(){
+  ocrExamples.push({input:'', output:''});
+  renderOcrExamples();
+}
+function deleteOcrExample(i){
+  ocrExamples.splice(i,1);
+  saveExamples();
+  renderOcrExamples();
+}
+function updateOcrExample(i, field, value){
+  ocrExamples[i][field] = value;
+  saveExamples();
+}
+function renderOcrExamples(){
+  const box = $('ocrExamplesList');
+  if(!ocrExamples.length){ box.innerHTML = '<p style="font-size:11px;color:var(--muted);font-style:italic">No examples yet. Add one to improve accuracy.</p>'; return; }
+  box.innerHTML = ocrExamples.map((ex,i)=>`
+    <div class="example-card">
+      <button class="delete-example" onclick="deleteOcrExample(${i})">✕</button>
+      <label>Raw OCR Input</label>
+      <textarea placeholder="Paste raw messy OCR text here..." oninput="updateOcrExample(${i},'input',this.value)">${esc(ex.input)}</textarea>
+      <label style="margin-top:6px;display:block">Expected Clean Output</label>
+      <textarea placeholder="Type the clean/correct version here..." oninput="updateOcrExample(${i},'output',this.value)">${esc(ex.output)}</textarea>
+    </div>
+  `).join('');
+}
+
+function addJsonExample(){
+  jsonExamples.push({input:'', output:''});
+  renderJsonExamples();
+}
+function deleteJsonExample(i){
+  jsonExamples.splice(i,1);
+  saveExamples();
+  renderJsonExamples();
+}
+function updateJsonExample(i, field, value){
+  jsonExamples[i][field] = value;
+  saveExamples();
+}
+function renderJsonExamples(){
+  const box = $('jsonExamplesList');
+  if(!jsonExamples.length){ box.innerHTML = '<p style="font-size:11px;color:var(--muted);font-style:italic">No examples yet. Add one to improve JSON extraction.</p>'; return; }
+  box.innerHTML = jsonExamples.map((ex,i)=>`
+    <div class="example-card">
+      <button class="delete-example" onclick="deleteJsonExample(${i})">✕</button>
+      <label>Input Text</label>
+      <textarea placeholder="Paste text to extract from..." oninput="updateJsonExample(${i},'input',this.value)">${esc(ex.input)}</textarea>
+      <label style="margin-top:6px;display:block">Expected JSON Output</label>
+      <textarea placeholder='{"key": "value"}' oninput="updateJsonExample(${i},'output',this.value)" style="font-family:ui-monospace,Menlo,Consolas,monospace">${esc(ex.output)}</textarea>
+    </div>
+  `).join('');
+}
+
 /* ---------- Sidebar Toggle ---------- */
 function toggleSidebar(){
   $('sidebar').classList.toggle('open');
@@ -2185,6 +2287,8 @@ renderLogs();
 renderProviderList();
 renderProviderParams();
 renderChat();
+renderOcrExamples();
+renderJsonExamples();
 
 </script>
 </body>
