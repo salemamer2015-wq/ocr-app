@@ -713,6 +713,10 @@ label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(-
 .example-card label{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
 .example-card .delete-example{position:absolute;top:6px;right:6px;background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;padding:2px 6px;border-radius:4px}
 .example-card .delete-example:hover{color:var(--warn);background:var(--warn-soft)}
+#regionCanvas{touch-action:none}
+.region-label{display:inline-flex;align-items:center;gap:4px;background:var(--accent-soft);border:1px solid var(--border-strong);border-radius:6px;padding:2px 8px;font-size:11px;color:var(--accent2);margin:2px}
+.region-label .del-region{cursor:pointer;color:var(--muted);font-size:12px}
+.region-label .del-region:hover{color:var(--warn)}
 </style>
 </head>
 <body>
@@ -746,11 +750,25 @@ label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(-
     <div class="left-col">
       <div class="panel">
         <h2>Image Preview</h2>
-        <img id="preview" alt="preview">
+        <div style="position:relative;display:inline-block;max-width:100%">
+          <img id="preview" alt="preview" style="display:none;max-width:100%;border-radius:var(--radius-sm)">
+          <canvas id="regionCanvas" style="position:absolute;top:0;left:0;width:100%;height:100%;cursor:crosshair;display:none;border-radius:var(--radius-sm)"></canvas>
+        </div>
         <div id="progressWrap"><div id="pbar"></div></div>
         <div id="ocrmeta" class="hint" style="min-height:16px"></div>
         <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-          <button id="ocrBtn" disabled style="flex:1;min-width:130px">Run OCR</button>
+          <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+            <button class="secondary mini" id="regionToggle" onclick="toggleRegionMode()" style="font-size:11px;padding:4px 10px">🔍 Select Region</button>
+            <button class="ghost mini" id="clearRegions" onclick="clearRegions()" style="font-size:11px;padding:4px 10px;display:none">✕ Clear Regions</button>
+            <span id="regionCount" style="font-size:11px;color:var(--muted);line-height:26px;display:none">0 regions</span>
+          </div>
+          <div id="regionList" style="margin-bottom:8px"></div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <button id="ocrBtn" disabled style="flex:1;min-width:130px">Run OCR</button>
+            <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer">
+              <input type="checkbox" id="multiPass" style="accent-color:var(--accent);width:14px;height:14px"> Multi-pass
+            </label>
+          </div>
           <button id="autoBtn" class="secondary" disabled style="flex:1;min-width:130px">Auto-fill</button>
           <button id="galleryBtn" class="secondary" onclick="$('fileGallery').click()">Gallery</button>
           <button id="cameraBtn" class="ghost" onclick="$('fileCamera').click()">Camera</button>
@@ -1067,6 +1085,9 @@ let currentImageName = '';
 let editingId = null;
 let rawText = '';
 let viewMode = 'words';
+let focusRegions = [];
+let isDrawingRegion = false;
+let regionStartX = 0, regionStartY = 0;
 
 /* AI State */
 let activeProviderId = 'tesseract';
@@ -1274,6 +1295,9 @@ $('ocrBtn').onclick = async ()=>{
   $('ocrmeta').textContent = provider.supportsVision ? 'Sending to ' + provider.name + '…' : 'Preprocessing image…';
   try{
     let text = '';
+    const mime = currentImageData ? currentImageData.split(';')[0].split(':')[1] || 'image/jpeg' : 'image/jpeg';
+    const useMultiPass = $('multiPass') && $('multiPass').checked && provider.supportsVision;
+    const model = (providerParams[provider.id]||{}).model || provider.defaultModel;
     if(provider.id === 'tesseract'){
       if(typeof Tesseract==='undefined') throw new Error('tesseract.js did not load (check internet/CDN)');
       const processed = await preprocessImage(currentImageData);
@@ -1286,6 +1310,16 @@ $('ocrBtn').onclick = async ()=>{
       text = ret.data.text.trim();
     }else{
       text = await callVisionAPI(provider, currentImageData);
+    }
+    if(useMultiPass && text && provider.supportsVision){
+      $('ocrmeta').textContent = 'Verifying with second pass...';
+      try{
+        const verifyPrompt = `You are a text verification expert. The following text was extracted from a document image. Review it carefully and fix any OCR errors — especially numbers, dates, special characters, and misspelled words. Preserve the original structure and formatting. Return ONLY the corrected text, nothing else.\n\nEXTRACTED TEXT:\n${text}`;
+        const verifyMessages = [{role:'user', content:verifyPrompt}];
+        const verifyParams = {...(providerParams[provider.id]||{}), temperature:0};
+        const verified = await callChatAPI(provider, verifyMessages, verifyParams, currentImageData, mime, model);
+        if(verified && verified.length > text.length * 0.5) text = verified;
+      }catch(e){ /* keep first pass result */ }
     }
     viewMode = 'words';
     rawText = text;
@@ -1328,11 +1362,22 @@ Do not add commentary — only the extracted content.`;
 
   if(provider.id === 'gemini'){
     const url = `${provider.endpoint}/${model}:generateContent?key=${apiKey}`;
+    const parts = [
+      {text: systemPrompt + '\n\n' + userPrompt + (focusRegions.length ? '\n\nIMPORTANT: Focus region(s) are provided as additional images below. Pay special attention to these areas - they may contain hard-to-read text, important fields, or regions the user specifically wants extracted.' : '')},
+      {inline_data: {mime_type: mime, data: base64}}
+    ];
+    if(focusRegions.length){
+      for(const region of focusRegions){
+        const cropped = await cropRegion(imageDataUrl, region);
+        const cropBase64 = cropped.split(',')[1];
+        const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
+        const label = region.label ? ` [${region.label}]` : '';
+        parts.push({text: `Focus region${label} (x:${region.x}, y:${region.y}, ${region.width}x${region.height}):`});
+        parts.push({inline_data: {mime_type: cropMime, data: cropBase64}});
+      }
+    }
     const body = {
-      contents: [{parts: [
-        {text: systemPrompt + '\n\n' + userPrompt},
-        {inline_data: {mime_type: mime, data: base64}}
-      ]}],
+      contents: [{parts}],
       generationConfig: {
         temperature: params.temperature,
         maxOutputTokens: params.maxTokens,
@@ -1355,18 +1400,25 @@ Do not add commentary — only the extracted content.`;
       headers['HTTP-Referer'] = window.location.origin;
       headers['X-Title'] = 'PhotoOCR';
     }
+    const content = [
+      {type:'text', text:systemPrompt + '\n\n' + userPrompt + (focusRegions.length ? '\n\nIMPORTANT: Focus region(s) are provided as additional images. Pay special attention to these areas.' : '')},
+      {type:'image_url', image_url:{url:`data:${mime};base64,${base64}`, detail:'high'}}
+    ];
+    if(focusRegions.length){
+      for(const region of focusRegions){
+        const cropped = await cropRegion(imageDataUrl, region);
+        const cropBase64 = cropped.split(',')[1];
+        const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
+        content.push({type:'text', text:`Focus region${region.label?' ['+region.label+']':''}:`});
+        content.push({type:'image_url', image_url:{url:`data:${cropMime};base64,${cropBase64}`, detail:'high'}});
+      }
+    }
     const body = {
       model,
-      messages: [
-        {role:'system', content:systemPrompt},
-        {role:'user', content:[
-          {type:'text', text:userPrompt},
-          {type:'image_url', image_url:{url:`data:${mime};base64,${base64}`, detail:'high'}}
-        ]}
-      ],
+      messages: [{role:'user', content}],
       temperature: params.temperature,
       max_tokens: params.maxTokens,
-      top_p: params.topP
+      stream: false
     };
     const resp = await fetch(url, {method:'POST', headers, body:JSON.stringify(body)});
     const data = await resp.json();
@@ -2254,6 +2306,158 @@ function renderJsonExamples(){
       <textarea placeholder='{"key": "value"}' oninput="updateJsonExample(${i},'output',this.value)" style="font-family:ui-monospace,Menlo,Consolas,monospace">${esc(ex.output)}</textarea>
     </div>
   `).join('');
+}
+
+/* ---------- Focus Region Selection ---------- */
+let regionMode = false;
+
+function toggleRegionMode(){
+  regionMode = !regionMode;
+  const canvas = $('regionCanvas');
+  const btn = $('regionToggle');
+  if(regionMode){
+    canvas.style.display='block';
+    btn.style.background='var(--accent-soft)';
+    btn.style.borderColor='var(--accent)';
+    btn.textContent='🔴 Drawing...';
+    initCanvas();
+  }else{
+    canvas.style.display='none';
+    btn.style.background='';
+    btn.style.borderColor='';
+    btn.textContent='🔍 Select Region';
+  }
+}
+
+function initCanvas(){
+  const canvas = $('regionCanvas');
+  const img = $('preview');
+  canvas.width = img.clientWidth;
+  canvas.height = img.clientHeight;
+  const ctx = canvas.getContext('2d');
+  
+  canvas.onmousedown = (e)=>{
+    if(!regionMode) return;
+    isDrawingRegion = true;
+    const rect = canvas.getBoundingClientRect();
+    regionStartX = e.clientX - rect.left;
+    regionStartY = e.clientY - rect.top;
+  };
+  
+  canvas.onmousemove = (e)=>{
+    if(!isDrawingRegion) return;
+    const rect = canvas.getBoundingClientRect();
+    const curX = e.clientX - rect.left;
+    const curY = e.clientY - rect.top;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    focusRegions.forEach(r=> drawRegionBox(ctx, r));
+    ctx.strokeStyle='#6366f1';
+    ctx.lineWidth=2;
+    ctx.setLineDash([6,4]);
+    ctx.strokeRect(regionStartX, regionStartY, curX-regionStartX, curY-regionStartY);
+    ctx.setLineDash([]);
+    ctx.fillStyle='rgba(99,102,241,0.15)';
+    ctx.fillRect(regionStartX, regionStartY, curX-regionStartX, curY-regionStartY);
+  };
+  
+  canvas.onmouseup = (e)=>{
+    if(!isDrawingRegion) return;
+    isDrawingRegion = false;
+    const rect = canvas.getBoundingClientRect();
+    const endX = e.clientX - rect.left;
+    const endY = e.clientY - rect.top;
+    const x = Math.max(0, Math.min(regionStartX, endX));
+    const y = Math.max(0, Math.min(regionStartY, endY));
+    const w = Math.abs(endX - regionStartX);
+    const h = Math.abs(endY - regionStartY);
+    if(w < 10 || h < 10) return;
+    
+    const scaleX = $('preview').naturalWidth / $('preview').clientWidth;
+    const scaleY = $('preview').naturalHeight / $('preview').clientHeight;
+    
+    focusRegions.push({
+      x: Math.round(x * scaleX),
+      y: Math.round(y * scaleY),
+      width: Math.round(w * scaleX),
+      height: Math.round(h * scaleY),
+      label: ''
+    });
+    renderRegions();
+    drawAllRegions();
+  };
+}
+
+function drawRegionBox(ctx, r){
+  const canvas = $('regionCanvas');
+  const sx = canvas.width / $('preview').naturalWidth;
+  const sy = canvas.height / $('preview').naturalHeight;
+  ctx.strokeStyle='#6366f1';
+  ctx.lineWidth=2;
+  ctx.strokeRect(r.x*sx, r.y*sy, r.width*sx, r.height*sy);
+  ctx.fillStyle='rgba(99,102,241,0.12)';
+  ctx.fillRect(r.x*sx, r.y*sy, r.width*sx, r.height*sy);
+  if(r.label){
+    ctx.fillStyle='#6366f1';
+    ctx.font='bold 11px Inter, sans-serif';
+    ctx.fillText(r.label, r.x*sx+4, r.y*sy-4);
+  }
+}
+
+function drawAllRegions(){
+  const canvas = $('regionCanvas');
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  focusRegions.forEach(r=> drawRegionBox(ctx, r));
+}
+
+function renderRegions(){
+  const list = $('regionList');
+  const clearBtn = $('clearRegions');
+  const count = $('regionCount');
+  if(!focusRegions.length){
+    list.innerHTML='';
+    clearBtn.style.display='none';
+    count.style.display='none';
+    return;
+  }
+  clearBtn.style.display='inline-block';
+  count.style.display='inline';
+  count.textContent = focusRegions.length + ' region' + (focusRegions.length>1?'s':'');
+  list.innerHTML = focusRegions.map((r,i)=>`
+    <span class="region-label">
+      <input type="text" value="${esc(r.label)}" placeholder="Label..." 
+        onchange="focusRegions[${i}].label=this.value" 
+        style="background:transparent;border:none;color:var(--accent2);font-size:11px;width:80px;outline:none;padding:0">
+      <span class="del-region" onclick="deleteRegion(${i})">✕</span>
+    </span>
+  `).join('');
+}
+
+function deleteRegion(i){
+  focusRegions.splice(i,1);
+  renderRegions();
+  drawAllRegions();
+}
+
+function clearRegions(){
+  focusRegions=[];
+  renderRegions();
+  drawAllRegions();
+}
+
+async function cropRegion(imageDataUrl, region){
+  return new Promise((resolve)=>{
+    const img = new Image();
+    img.onload=()=>{
+      const c = document.createElement('canvas');
+      c.width = region.width;
+      c.height = region.height;
+      const ctx = c.getContext('2d');
+      ctx.drawImage(img, region.x, region.y, region.width, region.height, 0, 0, region.width, region.height);
+      resolve(c.toDataURL('image/jpeg', 0.95));
+    };
+    img.src = imageDataUrl;
+  });
 }
 
 /* ---------- Sidebar Toggle ---------- */
