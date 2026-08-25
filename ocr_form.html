@@ -1418,6 +1418,36 @@ $('ocrBtn').onclick = async ()=>{
         if(verified && verified.length > text.length * 0.5) text = verified;
       }catch(e){ /* keep first pass result */ }
     }
+    const fieldRegions = fields.filter(f=>f.region && f.region.width > 0);
+    if(fieldRegions.length && provider.supportsVision && text){
+      $('ocrmeta').textContent = 'Filling fields from regions...';
+      try{
+        const fieldList = fieldRegions.map((f,i)=>`"${f.name}"`).join(', ');
+        const fieldPrompt = `You are a data extraction engine. Given the OCR text below, extract the value for each field and return ONLY a valid JSON object with field names as keys and extracted values as strings. If a field value is not found, use empty string "".
+
+FIELDS TO EXTRACT: [${fieldList}]
+
+OCR TEXT:
+${text}
+
+Return ONLY the JSON object, nothing else. Example: {"Entity Name": "Acme Corp", "Total Amount": "$500.00"}`;
+        const fieldMessages = [{role:'user', content:fieldPrompt}];
+        const fieldParams = {...(providerParams[provider.id]||{}), temperature:0};
+        const fieldResult = await callChatAPI(provider, fieldMessages, fieldParams, currentImageData, mime, model);
+        const parsed = extractJSONObject(fieldResult);
+        if(parsed && typeof parsed === 'object'){
+          let filled = 0;
+          fields.forEach(f=>{
+            if(parsed[f.name] !== undefined && parsed[f.name] !== ''){
+              f.value = String(parsed[f.name]);
+              filled++;
+            }
+          });
+          renderFields();
+          if(filled > 0) toast('Auto-filled '+filled+' field'+(filled>1?'s':'')+' from regions');
+        }
+      }catch(e){ /* keep text-only result */ }
+    }
     viewMode = 'words';
     rawText = text;
     $('rawtext').value = text;
