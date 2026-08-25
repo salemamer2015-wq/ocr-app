@@ -380,8 +380,8 @@ label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(-
 .fields{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 .field{
   display:grid;
-  grid-template-columns:120px 1fr auto auto;
-  gap:8px;
+  grid-template-columns:auto 1fr auto auto auto;
+  gap:6px;
   align-items:center;
   padding:10px;
   border:1px solid var(--line);
@@ -397,7 +397,20 @@ label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(-
   background:var(--accent-soft);
   box-shadow:0 0 0 2px rgba(99,102,241,.15),var(--glow);
 }
-.field .fl{font-size:12.5px;font-weight:600;color:var(--muted);white-space:nowrap}
+.field .fl{
+  font-size:12px;
+  font-weight:600;
+  color:var(--muted);
+  background:transparent;
+  border:1px solid transparent;
+  border-radius:4px;
+  padding:2px 4px;
+  min-width:60px;
+  outline:none;
+  transition:border-color .15s;
+}
+.field .fl:focus{border-color:var(--accent);color:var(--ink)}
+.field .fl:hover{border-color:var(--line)}
 .field input{
   border:1px solid var(--line);
   border-radius:8px;
@@ -717,6 +730,9 @@ label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(-
 .region-label{display:inline-flex;align-items:center;gap:4px;background:var(--accent-soft);border:1px solid var(--border-strong);border-radius:6px;padding:2px 8px;font-size:11px;color:var(--accent2);margin:2px}
 .region-label .del-region{cursor:pointer;color:var(--muted);font-size:12px}
 .region-label .del-region:hover{color:var(--warn)}
+.field .region-btn{font-size:11px;padding:4px 6px;border-radius:6px;cursor:pointer;background:var(--surface);border:1px solid var(--line);color:var(--muted);transition:all .15s;white-space:nowrap}
+.field .region-btn:hover{border-color:var(--accent);color:var(--accent)}
+.field .region-btn.has-region{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 </style>
 </head>
 <body>
@@ -1154,14 +1170,18 @@ function renderFields(){
     const row = document.createElement('div');
     row.className = 'field' + (activeField===i?' selected':'');
     row.dataset.i = i;
+    const hasRegion = f.region && f.region.width > 0;
     row.innerHTML = `
-      <span class="fl">${esc(f.name)}</span>
+      <input class="fl" type="text" value="${esc(f.name)}" data-name="${i}" title="Click to rename field">
       <input type="text" placeholder="${esc(f.def)}" data-key="${i}" value="${esc(f.value||'')}">
+      <button class="region-btn ${hasRegion?'has-region':''}" data-region="${i}" title="${hasRegion?'Region set — click to change':'Select area on image'}">📍</button>
       <button class="mini secondary" data-pick="${i}">Pick</button>
       <button class="mini ghost" data-del="${i}">✕</button>`;
     box.appendChild(row);
   });
+  box.querySelectorAll('[data-name]').forEach(inp=>{ inp.onchange = ()=>{ fields[+inp.dataset.name].name = inp.value; }; });
   box.querySelectorAll('[data-pick]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); togglePick(+b.dataset.pick); }; });
+  box.querySelectorAll('[data-region]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); pickFieldRegion(+b.dataset.region); }; });
   box.querySelectorAll('[data-del]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); fields.splice(+b.dataset.del,1); if(activeField>=fields.length)activeField=null; renderFields(); }; });
   box.querySelectorAll('[data-key]').forEach(inp=>{ inp.oninput = ()=>{ fields[+inp.dataset.key].value = inp.value; }; });
 }
@@ -1173,6 +1193,83 @@ function togglePick(i){
     f.scrollIntoView({block:'nearest'});
     toast('Selected "'+fields[i].name+'" — now click words in the text');
   }
+}
+function pickFieldRegion(i){
+  const fieldRegionMode = window._fieldRegionMode;
+  if(fieldRegionMode !== undefined && fieldRegionMode !== null){
+    toast('Already selecting a region — draw on the image');
+    return;
+  }
+  window._fieldRegionMode = i;
+  const canvas = $('regionCanvas');
+  const img = $('preview');
+  canvas.style.display = 'block';
+  canvas.width = img.clientWidth;
+  canvas.height = img.clientHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  
+  let sx=0, sy=0, drawing=false;
+  
+  toast('Draw a box on the image for "'+fields[i].name+'"');
+  
+  const onDown = (e)=>{
+    drawing=true;
+    const rect=canvas.getBoundingClientRect();
+    sx=e.clientX-rect.left;
+    sy=e.clientY-rect.top;
+  };
+  const onMove = (e)=>{
+    if(!drawing) return;
+    const rect=canvas.getBoundingClientRect();
+    const cx=e.clientX-rect.left;
+    const cy=e.clientY-rect.top;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.strokeStyle='#22c55e';
+    ctx.lineWidth=2;
+    ctx.setLineDash([6,4]);
+    ctx.strokeRect(sx,sy,cx-sx,cy-sy);
+    ctx.setLineDash([]);
+    ctx.fillStyle='rgba(34,197,94,0.15)';
+    ctx.fillRect(sx,sy,cx-sx,cy-sy);
+    ctx.fillStyle='#22c55e';
+    ctx.font='bold 12px Inter, sans-serif';
+    ctx.fillText(fields[i].name, sx+4, sy-6);
+  };
+  const onUp = (e)=>{
+    drawing=false;
+    const rect=canvas.getBoundingClientRect();
+    const ex=e.clientX-rect.left;
+    const ey=e.clientY-rect.top;
+    canvas.removeEventListener('mousedown',onDown);
+    canvas.removeEventListener('mousemove',onMove);
+    canvas.removeEventListener('mouseup',onUp);
+    
+    const x=Math.max(0,Math.min(sx,ex));
+    const y=Math.max(0,Math.min(sy,ey));
+    const w=Math.abs(ex-sx);
+    const h=Math.abs(ey-sy);
+    if(w<10||h<10){
+      toast('Region too small — try again');
+      window._fieldRegionMode=null;
+      canvas.style.display='none';
+      return;
+    }
+    const scaleX=img.naturalWidth/img.clientWidth;
+    const scaleY=img.naturalHeight/img.clientHeight;
+    fields[i].region = {
+      x:Math.round(x*scaleX), y:Math.round(y*scaleY),
+      width:Math.round(w*scaleX), height:Math.round(h*scaleY)
+    };
+    window._fieldRegionMode=null;
+    canvas.style.display='none';
+    renderFields();
+    toast('Region set for "'+fields[i].name+'"');
+  };
+  
+  canvas.addEventListener('mousedown',onDown);
+  canvas.addEventListener('mousemove',onMove);
+  canvas.addEventListener('mouseup',onUp);
 }
 
 /* ---------- Text View ---------- */
@@ -1376,6 +1473,16 @@ Do not add commentary — only the extracted content.`;
         parts.push({inline_data: {mime_type: cropMime, data: cropBase64}});
       }
     }
+    const fieldRegions = fields.filter(f=>f.region && f.region.width > 0);
+    if(fieldRegions.length){
+      for(const f of fieldRegions){
+        const cropped = await cropFieldRegion(imageDataUrl, f.region);
+        const cropBase64 = cropped.split(',')[1];
+        const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
+        parts.push({text: `\nExtract the value for field "${f.name}" from this region of the image:`});
+        parts.push({inline_data: {mime_type: cropMime, data: cropBase64}});
+      }
+    }
     const body = {
       contents: [{parts}],
       generationConfig: {
@@ -1410,6 +1517,16 @@ Do not add commentary — only the extracted content.`;
         const cropBase64 = cropped.split(',')[1];
         const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
         content.push({type:'text', text:`Focus region${region.label?' ['+region.label+']':''}:`});
+        content.push({type:'image_url', image_url:{url:`data:${cropMime};base64,${cropBase64}`, detail:'high'}});
+      }
+    }
+    const fieldRegions = fields.filter(f=>f.region && f.region.width > 0);
+    if(fieldRegions.length){
+      for(const f of fieldRegions){
+        const cropped = await cropFieldRegion(imageDataUrl, f.region);
+        const cropBase64 = cropped.split(',')[1];
+        const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
+        content.push({type:'text', text:`Extract the value for field "${f.name}" from this region:`});
         content.push({type:'image_url', image_url:{url:`data:${cropMime};base64,${cropBase64}`, detail:'high'}});
       }
     }
@@ -1539,7 +1656,7 @@ $('autoBtn').onclick = ()=>{
 /* ---------- Fields CRUD ---------- */
 $('addFieldBtn').onclick = ()=>{
   const name = prompt('Field name:');
-  if(name){ fields.push({name, def:'', value:''}); renderFields(); }
+  if(name){ fields.push({name, def:'', value:'', region:null}); renderFields(); }
 };
 $('clearBtn').onclick = ()=>{ fields.forEach(f=>f.value=''); renderFields(); };
 
@@ -2457,6 +2574,20 @@ async function cropRegion(imageDataUrl, region){
       resolve(c.toDataURL('image/jpeg', 0.95));
     };
     img.src = imageDataUrl;
+  });
+}
+async function cropFieldRegion(imageDataUrl, region){
+  return new Promise((resolve)=>{
+    const img=new Image();
+    img.onload=()=>{
+      const c=document.createElement('canvas');
+      c.width=region.width;
+      c.height=region.height;
+      const ctx=c.getContext('2d');
+      ctx.drawImage(img, region.x, region.y, region.width, region.height, 0, 0, region.width, region.height);
+      resolve(c.toDataURL('image/jpeg', 0.95));
+    };
+    img.src=imageDataUrl;
   });
 }
 
