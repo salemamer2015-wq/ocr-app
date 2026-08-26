@@ -1527,6 +1527,51 @@ Return ONLY a valid JSON object with field names as keys and extracted values as
     renderText();
     if(lastExtractionResult && lastExtractionResult.extracted_fields){
       renderExtractionOverlay(lastExtractionResult);
+      let matched = 0;
+      const extFields = lastExtractionResult.extracted_fields;
+      fields.forEach(f=>{
+        if(f.value) return;
+        const fname = f.name.toLowerCase().replace(/[^a-z0-9]/g,'');
+        const synonyms = {
+          'entityname':['storename','companyname','businessname','vendorname','sendername','name','entity','company','business','vendor','store','shop'],
+          'primarydate':['invoicedate','documentdate','date','issuedate','transactiondate','createddate'],
+          'totalamount':['total','amount','grandtotal','sum','price','cost','balance','payment','due'],
+          'currency':['currency','curr','usd','eur','gbp'],
+          'email':['email','mail','e-mail'],
+          'phone':['phone','telephone','tel','mobile','cell','contact'],
+          'vin':['vin','vehicleid','chassis'],
+          'make':['make','manufacturer','brand'],
+          'model':['model','type'],
+          'year':['year','manufacture','modelyear'],
+          'licenseplate':['plate','plateNumber','registration','plate'],
+          'item1name':['itemname','firstitem','product1','item1'],
+          'item1qty':['itemqty','firstqty','quantity1','qty1'],
+          'item1price':['itemprice','firstprice','price1','unitprice1'],
+          'notes':['notes','remarks','comments','description']
+        };
+        const fnameClean = fname;
+        let best = extFields.find(ef=>{
+          const elabel = (ef.predicted_label||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+          const evalue = (ef.extracted_value||'').trim();
+          if(!evalue) return false;
+          if(elabel.includes(fnameClean) || fnameClean.includes(elabel)) return true;
+          const syns = synonyms[fnameClean] || [];
+          if(syns.some(s=>elabel.includes(s) || s.includes(elabel))) return true;
+          if(f.hint){
+            const hint = f.hint.toLowerCase().replace(/[^a-z0-9]/g,'');
+            if(elabel.includes(hint) || hint.includes(elabel)) return true;
+          }
+          return false;
+        });
+        if(best && best.extracted_value){
+          f.value = best.extracted_value;
+          matched++;
+        }
+      });
+      if(matched > 0){
+        renderFields();
+        toast('Auto-matched '+matched+' field'+(matched>1?'s':'')+' from extraction');
+      }
     }
     toast(provider.supportsVision ? 'AI analysis complete' : 'OCR complete');
     addLog(text);
