@@ -1262,12 +1262,62 @@ function pickFieldRegion(i){
     window._fieldRegionMode=null;
     canvas.style.display='none';
     renderFields();
-    toast('Region set for "'+fields[i].name+'"');
+    toast('Region set for "'+fields[i].name+'" — extracting...');
+    extractSingleField(i);
   };
   
   canvas.addEventListener('mousedown',onDown);
   canvas.addEventListener('mousemove',onMove);
   canvas.addEventListener('mouseup',onUp);
+}
+
+async function extractSingleField(fieldIndex){
+  const provider = PROVIDERS[activeProviderId];
+  if(!provider.supportsVision || activeProviderId==='tesseract'||activeProviderId==='googleVision'){
+    toast('Region extraction requires an AI provider (Gemini/OpenAI)');
+    return;
+  }
+  const f = fields[fieldIndex];
+  if(!f.region || !currentImageData) return;
+  try{
+    const btn = $('ocrBtn'); btn.disabled=true; btn.textContent='Extracting...';
+    $('progressWrap').style.display='block';
+    $('ocrmeta').textContent='Extracting "'+f.name+'" from region...';
+    const cropped = await cropFieldRegion(currentImageData, f.region);
+    const cropBase64 = cropped.split(',')[1];
+    const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
+    const model = (providerParams[provider.id]||{}).model || provider.defaultModel;
+    const prompt = `You are a precise field extractor. Look at this cropped region from a document. Extract the exact text/value visible in this region. Return ONLY a JSON object: {"value": "the extracted text"}. If no text is found, return {"value": ""}.`;
+    if(provider.id === 'gemini'){
+      const parts = [{text:prompt},{inline_data:{mime_type:cropMime, data:cropBase64}}];
+      const url = `${provider.endpoint}/${model}:generateContent?key=${(providerParams[provider.id]||{}).apiKey}`;
+      const resp = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts}],generationConfig:{temperature:0,maxOutputTokens:512,responseMimeType:'application/json'}})});
+      const data = await resp.json();
+      if(data.error) throw new Error(data.error.message);
+      let result = '';
+      for(const p of (data.candidates?.[0]?.content?.parts||[])){ if(p.text) result += p.text; }
+      const parsed = extractJSONObject(result.trim());
+      if(parsed && parsed.value !== undefined) f.value = String(parsed.value).trim();
+    }else if(provider.id === 'openai' || provider.id === 'openrouter'){
+      const headers = {'Content-Type':'application/json','Authorization':`Bearer ${(providerParams[provider.id]||{}).apiKey}`};
+      if(provider.id==='openrouter'){ headers['HTTP-Referer']=window.location.origin; headers['X-Title']='PhotoOCR'; }
+      const content = [{type:'text',text:prompt},{type:'image_url',image_url:{url:`data:${cropMime};base64,${cropBase64}`,detail:'high'}}];
+      const resp = await fetch(provider.endpoint,{method:'POST',headers,body:JSON.stringify({model,messages:[{role:'user',content}],temperature:0,max_tokens:512,response_format:{type:'json_object'},stream:false})});
+      const data = await resp.json();
+      if(data.error) throw new Error(data.error.message);
+      const result = data.choices?.[0]?.message?.content?.trim()||'';
+      const parsed = extractJSONObject(result);
+      if(parsed && parsed.value !== undefined) f.value = String(parsed.value).trim();
+    }
+    renderFields();
+    $('ocrmeta').textContent='"'+f.name+'" = "'+f.value+'"';
+    toast(f.name+' filled');
+  }catch(err){
+    toast('Extraction error: '+err.message);
+    $('ocrmeta').textContent='Error: '+err.message;
+  }
+  $('ocrBtn').disabled=false; $('ocrBtn').textContent='Run OCR';
+  $('progressWrap').style.display='none';
 }
 
 /* ---------- Text View ---------- */
