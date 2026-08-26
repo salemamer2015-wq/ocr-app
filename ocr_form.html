@@ -802,33 +802,22 @@ label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(-
     <div class="right-col">
       <div class="panel">
         <div class="tab-bar">
-          <button class="tab-btn active" onclick="switchTab('text')">Extracted Text</button>
-          <button class="tab-btn" onclick="switchTab('fields')">Form Fields</button>
+          <button class="tab-btn active" onclick="switchTab('fields')">Form Fields</button>
           <button class="tab-btn" onclick="switchTab('chat')">Chat</button>
           <button class="tab-btn" onclick="switchTab('database')">Database</button>
         </div>
 
-        <div class="tab-content active" id="tab-text">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
-            <span class="badge" id="wordCount">0 words</span>
-          </div>
-          <textarea id="rawtext" placeholder="Extracted text appears here. Click a field in the Form Fields tab, then click words to assign." style="display:none"></textarea>
-          <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-            <button class="secondary" id="jsonBtn" onclick="extractJSON()">Text → JSON</button>
-            <button class="ghost" id="fillFromJsonBtn" onclick="fillFieldsFromJSON()">Fill from JSON</button>
-          </div>
-          <div id="jsonResult" style="margin-top:10px;display:none">
-            <label>JSON Result</label>
-            <textarea id="jsonOutput" style="min-height:200px;font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--ink)" readonly placeholder="JSON will appear here..."></textarea>
-            <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-              <button class="mini secondary" onclick="copyJSON()">Copy JSON</button>
-              <button class="mini ghost" onclick="fillFieldsFromJSON()">Fill fields from JSON</button>
-              <button class="mini ghost" onclick="$('jsonResult').style.display='none'">Close</button>
-            </div>
+        <div style="display:none">
+          <span class="badge" id="wordCount">0 words</span>
+          <textarea id="rawtext" style="display:none"></textarea>
+          <button id="jsonBtn" onclick="extractJSON()"></button>
+          <button id="fillFromJsonBtn" onclick="fillFieldsFromJSON()"></button>
+          <div id="jsonResult" style="display:none">
+            <textarea id="jsonOutput"></textarea>
           </div>
         </div>
 
-        <div class="tab-content" id="tab-fields">
+        <div class="tab-content active" id="tab-fields">
           <div class="fields" id="fields"></div>
           <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
             <button class="secondary" id="addFieldBtn">+ Add field</button>
@@ -1179,50 +1168,20 @@ function renderFields(){
     const row = document.createElement('div');
     row.className = 'field' + (activeField===i?' selected':'');
     row.dataset.i = i;
-    const hasMapping = (f.position && f.position !== 'auto') || f.section || f.hint;
+    const hasRegion = f.region && f.region.width > 0;
     row.innerHTML = `
       <input class="fl" type="text" value="${esc(f.name)}" data-name="${i}" title="Click to rename field">
       <input type="text" placeholder="${esc(f.def)}" data-key="${i}" value="${esc(f.value||'')}">
-      <button class="mini ${hasMapping?'secondary':'ghost'}" data-mapping="${i}" title="Set position mapping" style="font-size:11px">${hasMapping?'📐':'#️'}</button>
-      <button class="mini ghost" data-del="${i}">✕</button>
-      <div class="field-meta" data-meta="${i}" style="display:${hasMapping?'flex':'none'}">
-        <label>Position:</label>
-        <select data-pos="${i}">
-          <option value="auto" ${(f.position||'auto')==='auto'?'selected':''}>Auto</option>
-          <option value="1" ${(f.position||'')==='1'?'selected':''}>1st</option>
-          <option value="2" ${(f.position||'')==='2'?'selected':''}>2nd</option>
-          <option value="3" ${(f.position||'')==='3'?'selected':''}>3rd</option>
-          <option value="4" ${(f.position||'')==='4'?'selected':''}>4th</option>
-          <option value="5" ${(f.position||'')==='5'?'selected':''}>5th</option>
-          <option value="6" ${(f.position||'')==='6'?'selected':''}>6th</option>
-          <option value="7" ${(f.position||'')==='7'?'selected':''}>7th</option>
-          <option value="8" ${(f.position||'')==='8'?'selected':''}>8th</option>
-          <option value="9" ${(f.position||'')==='9'?'selected':''}>9th</option>
-          <option value="10" ${(f.position||'')==='10'?'selected':''}>10th</option>
-          <option value="last" ${f.position==='last'?'selected':''}>Last</option>
-        </select>
-        <label>Section:</label>
-        <input type="text" data-section="${i}" value="${esc(f.section||'')}" placeholder="e.g. header, table" style="width:100px">
-        <label>Hint:</label>
-        <input type="text" data-hint="${i}" value="${esc(f.hint||'')}" placeholder="e.g. store name" style="width:100px">
-      </div>`;
+      <button class="region-btn ${hasRegion?'has-region':''}" data-region="${i}" title="${hasRegion?'Region set — click to change':'Select area on image'}">📍</button>
+      <button class="mini secondary" data-pick="${i}">Pick</button>
+      <button class="mini ghost" data-del="${i}">✕</button>`;
     box.appendChild(row);
   });
   box.querySelectorAll('[data-name]').forEach(inp=>{ inp.onchange = ()=>{ fields[+inp.dataset.name].name = inp.value; }; });
   box.querySelectorAll('[data-pick]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); togglePick(+b.dataset.pick); }; });
-  box.querySelectorAll('[data-mapping]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); toggleMapping(+b.dataset.mapping); }; });
+  box.querySelectorAll('[data-region]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); pickFieldRegion(+b.dataset.region); }; });
   box.querySelectorAll('[data-del]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); fields.splice(+b.dataset.del,1); if(activeField>=fields.length)activeField=null; renderFields(); }; });
   box.querySelectorAll('[data-key]').forEach(inp=>{ inp.oninput = ()=>{ fields[+inp.dataset.key].value = inp.value; }; });
-  box.querySelectorAll('[data-pos]').forEach(sel=>{ sel.onchange = ()=>{ fields[+sel.dataset.pos].position = sel.value; renderFields(); }; });
-  box.querySelectorAll('[data-section]').forEach(inp=>{ inp.oninput = ()=>{ fields[+inp.dataset.section].section = inp.value; }; });
-  box.querySelectorAll('[data-hint]').forEach(inp=>{ inp.oninput = ()=>{ fields[+inp.dataset.hint].hint = inp.value; }; });
-}
-function toggleMapping(i){
-  const f = fields[i];
-  if(!f.position) f.position='auto';
-  const meta = $('fields').querySelector(`[data-meta="${i}"]`);
-  if(meta) meta.style.display = meta.style.display==='none' ? 'flex' : 'none';
-  renderFields();
 }
 function togglePick(i){
   activeField = (activeField===i) ? null : i;
@@ -1430,12 +1389,10 @@ $('ocrBtn').onclick = async ()=>{
   $('progressWrap').style.display='block';
   $('ocrmeta').textContent = provider.supportsVision ? 'Sending to ' + provider.name + '…' : 'Preprocessing image…';
   try{
-    let text = '';
     const mime = currentImageData ? currentImageData.split(';')[0].split(':')[1] || 'image/jpeg' : 'image/jpeg';
-    const useMultiPass = $('multiPass') && $('multiPass').checked && provider.supportsVision;
     const model = (providerParams[provider.id]||{}).model || provider.defaultModel;
     if(provider.id === 'tesseract'){
-      if(typeof Tesseract==='undefined') throw new Error('tesseract.js did not load (check internet/CDN)');
+      if(typeof Tesseract==='undefined') throw new Error('tesseract.js did not load');
       const processed = await preprocessImage(currentImageData);
       const worker = await Tesseract.createWorker(provider.defaultModel, 1, {
         logger:m=>{ if(m.status==='recognizing text'){ bar.style.width=m.progress*100+'%'; $('ocrmeta').textContent='Recognizing… '+Math.round(m.progress*100)+'%'; }}
@@ -1443,139 +1400,80 @@ $('ocrBtn').onclick = async ()=>{
       await worker.setParameters({ preserve_interword_spaces:'1' });
       const ret = await worker.recognize(processed);
       await worker.terminate();
-      text = ret.data.text.trim();
-      lastExtractionResult = null;
+      const text = ret.data.text.trim();
+      $('ocrmeta').textContent = text ? 'Done — '+(text.trim().split(/\s+/).length)+' words' : 'No text found.';
+      toast('OCR complete');
+      addLog(text);
+      if(autoLog && text) saveRecord();
     }else{
-      text = await callVisionAPI(provider, currentImageData);
-      if(provider.supportsVision){
-        try{
-          lastExtractionResult = extractJSONObject(text);
-          if(lastExtractionResult && lastExtractionResult.extracted_fields){
-            text = lastExtractionResult.extracted_fields.map(f=>`${f.predicted_label}: ${f.extracted_value}`).join('\n');
-          }else{
-            lastExtractionResult = null;
-          }
-        }catch(e){ lastExtractionResult = null; }
-      }else{
-        lastExtractionResult = null;
+      const fieldRegions = fields.filter(f=>f.region && f.region.width > 0);
+      const allFields = fields.map(f=>`"${f.name}"`).join(', ');
+      $('ocrmeta').textContent = 'Extracting fields...';
+      let sysPrompt = `You are a field extraction engine. Extract the exact value for each field from the provided image. Return ONLY a valid JSON object mapping field names to their extracted values. If a value is not found, use empty string "".\n\nFIELDS: [${allFields}]\n\nReturn JSON like: {"Entity Name": "Acme Corp", "Total Amount": "$500"}`;
+      if(ocrExamples.length > 0){
+        sysPrompt += '\n\nExamples:\n';
+        ocrExamples.forEach((ex,i)=>{ if(ex.input && ex.output) sysPrompt += `Input: ${ex.input}\nOutput: ${ex.output}\n`; });
       }
-    }
-    if(useMultiPass && text && provider.supportsVision){
-      $('ocrmeta').textContent = 'Verifying with second pass...';
-      try{
-        const verifyPrompt = `You are a text verification expert. Review and fix OCR errors in this text. Fix numbers, dates, special characters, misspellings. Preserve structure. Return ONLY the corrected text.\n\nTEXT:\n${text}`;
-        const verifyMessages = [{role:'user', content:verifyPrompt}];
-        const verifyParams = {...(providerParams[provider.id]||{}), temperature:0};
-        const verified = await callChatAPI(provider, verifyMessages, verifyParams, currentImageData, mime, model);
-        if(verified && verified.length > text.length * 0.5) text = verified;
-      }catch(e){ /* keep first pass */ }
-    }
-    const mappedFields = fields.filter(f=>(f.position && f.position!=='auto') || f.section || f.hint);
-    if(mappedFields.length && provider.supportsVision && text){
-      $('ocrmeta').textContent = 'Mapping fields by structure...';
-      try{
-        const fieldDescriptions = mappedFields.map(f=>{
-          const parts = [];
-          parts.push(`"${f.name}"`);
-          if(f.position && f.position !== 'auto') parts.push(`position: ${f.position==='last'?'last item':f.position+(f.position==='1'?'st':f.position==='2'?'nd':f.position==='3'?'rd':'th')+' item from top'}`);
-          if(f.section) parts.push(`section/anchor: "${f.section}"`);
-          if(f.hint) parts.push(`hint: "${f.hint}"`);
-          return parts.join(', ');
-        }).join('\n');
-        const existingExtraction = lastExtractionResult && lastExtractionResult.extracted_fields ?
-          '\n\nEXISTING EXTRACTION (use as reference):\n' + JSON.stringify(lastExtractionResult.extracted_fields.map(f=>({label:f.predicted_label, value:f.extracted_value})).slice(0,10)) : '';
-        const fieldPrompt = `You are a document analysis AI. Extract values for specific fields by treating the document as a SEQUENTIAL FLOW of elements.
-
-RULES:
-1. Read the document from top to bottom as a sequence of lines/items
-2. Identify sections by their headers or visual anchors
-3. Count elements ordinal-wise from the top of each section
-4. Map each field to its value by following its position/section/hint
-5. Use RELATIVE position, not absolute coordinates
-${existingExtraction}
-
-FIELDS TO EXTRACT:
-${fieldDescriptions}
-
-DOCUMENT TEXT:
-${text}
-
-Return ONLY a valid JSON object with field names as keys and extracted values as strings. If a value cannot be found, use empty string "".`;
-        const fieldMessages = [{role:'user', content:fieldPrompt}];
-        const fieldParams = {...(providerParams[provider.id]||{}), temperature:0};
-        const fieldResult = await callChatAPI(provider, fieldMessages, fieldParams, currentImageData, mime, model);
-        const parsed = extractJSONObject(fieldResult);
+      if(provider.id === 'gemini'){
+        const parts = [{text: sysPrompt}, {inline_data: {mime_type: mime, data: currentImageData.split(',')[1]}}];
+        for(const f of fieldRegions){
+          const cropped = await cropFieldRegion(currentImageData, f.region);
+          const cropBase64 = cropped.split(',')[1];
+          const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
+          parts.push({text: `\nExtract value for "${f.name}" from this region:`});
+          parts.push({inline_data: {mime_type: cropMime, data: cropBase64}});
+        }
+        const url = `${provider.endpoint}/${model}:generateContent?key=${(providerParams[provider.id]||{}).apiKey}`;
+        const body = {contents: [{parts}], generationConfig: {temperature:0.1, maxOutputTokens:2048}};
+        const resp = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+        const data = await resp.json();
+        if(data.error) throw new Error(data.error.message);
+        const result = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+        const parsed = extractJSONObject(result);
         if(parsed && typeof parsed === 'object'){
           let filled = 0;
-          fields.forEach(f=>{
-            if(parsed[f.name] !== undefined && parsed[f.name] !== ''){
-              f.value = String(parsed[f.name]);
-              filled++;
-            }
-          });
+          fields.forEach(f=>{ if(parsed[f.name]!==undefined && parsed[f.name]!==''){ f.value=String(parsed[f.name]); filled++; }});
           renderFields();
-          if(filled > 0) toast('Auto-filled '+filled+' field'+(filled>1?'s':'')+' by structure');
+          $('ocrmeta').textContent = filled ? 'Done — '+filled+' fields filled' : 'Done';
+          toast(filled ? 'Filled '+filled+' field'+(filled>1?'s':'') : 'Extraction complete');
+        }else{
+          $('ocrmeta').textContent = 'Done — no structured data found';
+          toast('Extraction complete');
         }
-      }catch(e){ /* keep text-only result */ }
-    }
-    viewMode = 'words';
-    rawText = text;
-    $('rawtext').value = text;
-    $('rawtext').style.display='none';
-    const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
-    $('ocrmeta').textContent = text ? 'Done — '+wordCount+' words' : 'No text found.';
-    renderText();
-    if(lastExtractionResult && lastExtractionResult.extracted_fields){
-      renderExtractionOverlay(lastExtractionResult);
-      let matched = 0;
-      const extFields = lastExtractionResult.extracted_fields;
-      fields.forEach(f=>{
-        if(f.value) return;
-        const fname = f.name.toLowerCase().replace(/[^a-z0-9]/g,'');
-        const synonyms = {
-          'entityname':['storename','companyname','businessname','vendorname','sendername','name','entity','company','business','vendor','store','shop'],
-          'primarydate':['invoicedate','documentdate','date','issuedate','transactiondate','createddate'],
-          'totalamount':['total','amount','grandtotal','sum','price','cost','balance','payment','due'],
-          'currency':['currency','curr','usd','eur','gbp'],
-          'email':['email','mail','e-mail'],
-          'phone':['phone','telephone','tel','mobile','cell','contact'],
-          'vin':['vin','vehicleid','chassis'],
-          'make':['make','manufacturer','brand'],
-          'model':['model','type'],
-          'year':['year','manufacture','modelyear'],
-          'licenseplate':['plate','plateNumber','registration','plate'],
-          'item1name':['itemname','firstitem','product1','item1'],
-          'item1qty':['itemqty','firstqty','quantity1','qty1'],
-          'item1price':['itemprice','firstprice','price1','unitprice1'],
-          'notes':['notes','remarks','comments','description']
-        };
-        const fnameClean = fname;
-        let best = extFields.find(ef=>{
-          const elabel = (ef.predicted_label||'').toLowerCase().replace(/[^a-z0-9]/g,'');
-          const evalue = (ef.extracted_value||'').trim();
-          if(!evalue) return false;
-          if(elabel.includes(fnameClean) || fnameClean.includes(elabel)) return true;
-          const syns = synonyms[fnameClean] || [];
-          if(syns.some(s=>elabel.includes(s) || s.includes(elabel))) return true;
-          if(f.hint){
-            const hint = f.hint.toLowerCase().replace(/[^a-z0-9]/g,'');
-            if(elabel.includes(hint) || hint.includes(elabel)) return true;
-          }
-          return false;
-        });
-        if(best && best.extracted_value){
-          f.value = best.extracted_value;
-          matched++;
+      }else if(provider.id === 'openai' || provider.id === 'openrouter'){
+        const headers = {'Content-Type':'application/json', 'Authorization':`Bearer ${(providerParams[provider.id]||{}).apiKey}`};
+        if(provider.id==='openrouter'){ headers['HTTP-Referer']=window.location.origin; headers['X-Title']='PhotoOCR'; }
+        const content = [{type:'text', text:sysPrompt}, {type:'image_url', image_url:{url:`data:${mime};base64,${currentImageData.split(',')[1]}`, detail:'high'}}];
+        for(const f of fieldRegions){
+          const cropped = await cropFieldRegion(currentImageData, f.region);
+          const cropBase64 = cropped.split(',')[1];
+          const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
+          content.push({type:'text', text:`Extract value for "${f.name}" from this region:`});
+          content.push({type:'image_url', image_url:{url:`data:${cropMime};base64,${cropBase64}`, detail:'high'}});
         }
-      });
-      if(matched > 0){
-        renderFields();
-        toast('Auto-matched '+matched+' field'+(matched>1?'s':'')+' from extraction');
+        const url = provider.endpoint;
+        const body = {model, messages:[{role:'user', content}], temperature:0.1, max_tokens:2048, stream:false};
+        const resp = await fetch(url, {method:'POST', headers, body:JSON.stringify(body)});
+        const data = await resp.json();
+        if(data.error) throw new Error(data.error.message);
+        const result = data.choices?.[0]?.message?.content?.trim() || '';
+        const parsed = extractJSONObject(result);
+        if(parsed && typeof parsed === 'object'){
+          let filled = 0;
+          fields.forEach(f=>{ if(parsed[f.name]!==undefined && parsed[f.name]!==''){ f.value=String(parsed[f.name]); filled++; }});
+          renderFields();
+          $('ocrmeta').textContent = filled ? 'Done — '+filled+' fields filled' : 'Done';
+          toast(filled ? 'Filled '+filled+' field'+(filled>1?'s':'') : 'Extraction complete');
+        }else{
+          $('ocrmeta').textContent = 'Done — no structured data found';
+          toast('Extraction complete');
+        }
+      }else{
+        throw new Error('Provider not supported for field extraction');
       }
+      addLog('Field extraction completed');
+      if(autoLog) saveRecord();
     }
-    toast(provider.supportsVision ? 'AI analysis complete' : 'OCR complete');
-    addLog(text);
-    if(autoLog && text){ saveRecord(); }
   }catch(err){
     toast('Error: '+err.message);
     $('ocrmeta').textContent='Error: '+err.message;
@@ -2857,7 +2755,6 @@ setTheme(localStorage.getItem('ocr_theme') || (window.matchMedia && window.match
 loadProviderParams();
 $('autoLog').checked = autoLog;
 renderFields();
-renderText();
 renderRecords();
 renderLogs();
 renderProviderList();
