@@ -788,6 +788,7 @@ label{display:block;font-size:12px;font-weight:600;margin:12px 0 4px;color:var(-
           <div id="regionList" style="margin-bottom:8px"></div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <button id="ocrBtn" disabled style="flex:1;min-width:130px">Run OCR</button>
+            <button id="extractRegionsBtn" onclick="extractAllRegions()" style="flex:1;min-width:130px;background:var(--accent);color:#fff;border:none;padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600">Extract Regions</button>
             <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer">
               <input type="checkbox" id="multiPass" style="accent-color:var(--accent);width:14px;height:14px"> Multi-pass
             </label>
@@ -1181,7 +1182,10 @@ function renderFields(){
   box.querySelectorAll('[data-pick]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); togglePick(+b.dataset.pick); }; });
   box.querySelectorAll('[data-region]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); pickFieldRegion(+b.dataset.region); }; });
   box.querySelectorAll('[data-del]').forEach(b=>{ b.onclick = (e)=>{ e.stopPropagation(); fields.splice(+b.dataset.del,1); if(activeField>=fields.length)activeField=null; renderFields(); }; });
-  box.querySelectorAll('[data-key]').forEach(inp=>{ inp.oninput = ()=>{ fields[+inp.dataset.key].value = inp.value; }; });
+  box.querySelectorAll('[data-key]').forEach(inp=>{
+    inp.oninput = ()=>{ fields[+inp.dataset.key].value = inp.value; };
+    inp.onfocus = ()=>{ showFieldRegion(+inp.dataset.key); };
+  });
 }
 function togglePick(i){
   activeField = (activeField===i) ? null : i;
@@ -1262,8 +1266,7 @@ function pickFieldRegion(i){
     window._fieldRegionMode=null;
     canvas.style.display='none';
     renderFields();
-    toast('Region set for "'+fields[i].name+'" — extracting...');
-    extractSingleField(i);
+    toast('Region set for "'+fields[i].name+'"');
   };
   
   canvas.addEventListener('mousedown',onDown);
@@ -1271,53 +1274,90 @@ function pickFieldRegion(i){
   canvas.addEventListener('mouseup',onUp);
 }
 
-async function extractSingleField(fieldIndex){
+async function extractAllRegions(){
   const provider = PROVIDERS[activeProviderId];
   if(!provider.supportsVision || activeProviderId==='tesseract'||activeProviderId==='googleVision'){
     toast('Region extraction requires an AI provider (Gemini/OpenAI)');
     return;
   }
+  const regionFields = fields.map((f,i)=>({...f,idx:i})).filter(f=>f.region && f.region.width > 0);
+  if(!regionFields.length){ toast('No regions set — click 📍 on fields first'); return; }
+  if(!currentImageData){ toast('No image loaded'); return; }
+
+  const btn=$('ocrBtn'); btn.disabled=true; btn.textContent='Extracting...';
+  $('progressWrap').style.display='block';
+  $('ocrmeta').textContent='Extracting '+regionFields.length+' regions...';
+  const bar=$('pbar'); bar.style.width='0%';
+
+  const model = (providerParams[provider.id]||{}).model || provider.defaultModel;
+  let filled = 0;
+
+  for(let k=0; k<regionFields.length; k++){
+    const f = regionFields[k];
+    bar.style.width = Math.round((k/regionFields.length)*100)+'%';
+    $('ocrmeta').textContent='Extracting "'+f.name+'" ('+(k+1)+'/'+regionFields.length+')...';
+    try{
+      const cropped = await cropFieldRegion(currentImageData, f.region);
+      const cropBase64 = cropped.split(',')[1];
+      const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
+      const prompt = `Look at this cropped region from a document. Extract the exact text/value visible. Return ONLY JSON: {"value": "the text"}. If no text, return {"value": ""}.`;
+      if(provider.id === 'gemini'){
+        const parts = [{text:prompt},{inline_data:{mime_type:cropMime, data:cropBase64}}];
+        const url = `${provider.endpoint}/${model}:generateContent?key=${(providerParams[provider.id]||{}).apiKey}`;
+        const resp = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts}],generationConfig:{temperature:0,maxOutputTokens:512,responseMimeType:'application/json'}})});
+        const data = await resp.json();
+        if(data.error) throw new Error(data.error.message);
+        let result = '';
+        for(const p of (data.candidates?.[0]?.content?.parts||[])){ if(p.text) result += p.text; }
+        const parsed = extractJSONObject(result.trim());
+        if(parsed && parsed.value !== undefined && String(parsed.value).trim()!==''){
+          fields[f.idx].value = String(parsed.value).trim();
+          filled++;
+        }
+      }else if(provider.id === 'openai' || provider.id === 'openrouter'){
+        const headers = {'Content-Type':'application/json','Authorization':`Bearer ${(providerParams[provider.id]||{}).apiKey}`};
+        if(provider.id==='openrouter'){ headers['HTTP-Referer']=window.location.origin; headers['X-Title']='PhotoOCR'; }
+        const content = [{type:'text',text:prompt},{type:'image_url',image_url:{url:`data:${cropMime};base64,${cropBase64}`,detail:'high'}}];
+        const resp = await fetch(provider.endpoint,{method:'POST',headers,body:JSON.stringify({model,messages:[{role:'user',content}],temperature:0,max_tokens:512,response_format:{type:'json_object'},stream:false})});
+        const data = await resp.json();
+        if(data.error) throw new Error(data.error.message);
+        const result = data.choices?.[0]?.message?.content?.trim()||'';
+        const parsed = extractJSONObject(result);
+        if(parsed && parsed.value !== undefined && String(parsed.value).trim()!==''){
+          fields[f.idx].value = String(parsed.value).trim();
+          filled++;
+        }
+      }
+    }catch(e){ /* skip this field */ }
+    renderFields();
+  }
+  bar.style.width='100%';
+  $('ocrmeta').textContent='Done — '+filled+'/'+regionFields.length+' fields filled';
+  toast('Extracted '+filled+'/'+regionFields.length+' fields');
+  btn.disabled=false; btn.textContent='Run OCR';
+  $('progressWrap').style.display='none';
+}
+
+function showFieldRegion(fieldIndex){
   const f = fields[fieldIndex];
   if(!f.region || !currentImageData) return;
-  try{
-    const btn = $('ocrBtn'); btn.disabled=true; btn.textContent='Extracting...';
-    $('progressWrap').style.display='block';
-    $('ocrmeta').textContent='Extracting "'+f.name+'" from region...';
-    const cropped = await cropFieldRegion(currentImageData, f.region);
-    const cropBase64 = cropped.split(',')[1];
-    const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
-    const model = (providerParams[provider.id]||{}).model || provider.defaultModel;
-    const prompt = `You are a precise field extractor. Look at this cropped region from a document. Extract the exact text/value visible in this region. Return ONLY a JSON object: {"value": "the extracted text"}. If no text is found, return {"value": ""}.`;
-    if(provider.id === 'gemini'){
-      const parts = [{text:prompt},{inline_data:{mime_type:cropMime, data:cropBase64}}];
-      const url = `${provider.endpoint}/${model}:generateContent?key=${(providerParams[provider.id]||{}).apiKey}`;
-      const resp = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts}],generationConfig:{temperature:0,maxOutputTokens:512,responseMimeType:'application/json'}})});
-      const data = await resp.json();
-      if(data.error) throw new Error(data.error.message);
-      let result = '';
-      for(const p of (data.candidates?.[0]?.content?.parts||[])){ if(p.text) result += p.text; }
-      const parsed = extractJSONObject(result.trim());
-      if(parsed && parsed.value !== undefined) f.value = String(parsed.value).trim();
-    }else if(provider.id === 'openai' || provider.id === 'openrouter'){
-      const headers = {'Content-Type':'application/json','Authorization':`Bearer ${(providerParams[provider.id]||{}).apiKey}`};
-      if(provider.id==='openrouter'){ headers['HTTP-Referer']=window.location.origin; headers['X-Title']='PhotoOCR'; }
-      const content = [{type:'text',text:prompt},{type:'image_url',image_url:{url:`data:${cropMime};base64,${cropBase64}`,detail:'high'}}];
-      const resp = await fetch(provider.endpoint,{method:'POST',headers,body:JSON.stringify({model,messages:[{role:'user',content}],temperature:0,max_tokens:512,response_format:{type:'json_object'},stream:false})});
-      const data = await resp.json();
-      if(data.error) throw new Error(data.error.message);
-      const result = data.choices?.[0]?.message?.content?.trim()||'';
-      const parsed = extractJSONObject(result);
-      if(parsed && parsed.value !== undefined) f.value = String(parsed.value).trim();
-    }
-    renderFields();
-    $('ocrmeta').textContent='"'+f.name+'" = "'+f.value+'"';
-    toast(f.name+' filled');
-  }catch(err){
-    toast('Extraction error: '+err.message);
-    $('ocrmeta').textContent='Error: '+err.message;
-  }
-  $('ocrBtn').disabled=false; $('ocrBtn').textContent='Run OCR';
-  $('progressWrap').style.display='none';
+  const canvas = $('regionCanvas');
+  const img = $('preview');
+  canvas.style.display = 'block';
+  canvas.width = img.clientWidth;
+  canvas.height = img.clientHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const scaleX = img.clientWidth/img.naturalWidth;
+  const scaleY = img.clientHeight/img.naturalHeight;
+  const rx = f.region.x * scaleX, ry = f.region.y * scaleY;
+  const rw = f.region.width * scaleX, rh = f.region.height * scaleY;
+  ctx.strokeStyle='#22c55e'; ctx.lineWidth=2; ctx.setLineDash([6,4]);
+  ctx.strokeRect(rx,ry,rw,rh); ctx.setLineDash([]);
+  ctx.fillStyle='rgba(34,197,94,0.18)'; ctx.fillRect(rx,ry,rw,rh);
+  ctx.fillStyle='#22c55e'; ctx.font='bold 13px Inter, sans-serif';
+  ctx.fillText(f.name+' → "'+f.value+'"', rx+4, ry-6>10?ry-6:ry+rh+16);
+  setTimeout(()=>{ ctx.clearRect(0,0,canvas.width,canvas.height); },3000);
 }
 
 /* ---------- Text View ---------- */
