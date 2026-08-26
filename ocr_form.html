@@ -1380,6 +1380,29 @@ function preprocessImage(dataUrl){
   });
 }
 
+function matchFieldName(parsedKeys, fieldName){
+  const normalize = s => s.toLowerCase().replace(/[^a-z0-9]/g,'');
+  const target = normalize(fieldName);
+  if(parsedKeys.find(k=>normalize(k)===target)) return parsedKeys.find(k=>normalize(k)===target);
+  if(parsedKeys.find(k=>normalize(k).includes(target) || target.includes(normalize(k)))) return parsedKeys.find(k=>normalize(k).includes(target) || target.includes(normalize(k)));
+  return null;
+}
+
+function fuzzyFillFields(parsed){
+  const keys = Object.keys(parsed);
+  let filled = 0;
+  fields.forEach(f=>{
+    if(!f.name) return;
+    const match = matchFieldName(keys, f.name);
+    if(match && parsed[match]!==undefined && String(parsed[match]).trim()!==''){
+      f.value = String(parsed[match]).trim();
+      filled++;
+    }
+  });
+  renderFields();
+  return filled;
+}
+
 /* ---------- OCR Orchestrator ---------- */
 $('ocrBtn').onclick = async ()=>{
   if(!currentImageData) return;
@@ -1407,38 +1430,53 @@ $('ocrBtn').onclick = async ()=>{
       if(autoLog && text) saveRecord();
     }else{
       const fieldRegions = fields.filter(f=>f.region && f.region.width > 0);
-      const allFields = fields.map(f=>`"${f.name}"`).join(', ');
+      const fieldNames = fields.map(f=>f.name);
       $('ocrmeta').textContent = 'Extracting fields...';
-      let sysPrompt = `You are a field extraction engine. Extract the exact value for each field from the provided image. Return ONLY a valid JSON object mapping field names to their extracted values. If a value is not found, use empty string "".\n\nFIELDS: [${allFields}]\n\nReturn JSON like: {"Entity Name": "Acme Corp", "Total Amount": "$500"}`;
+
+      let sysPrompt = `You are a field extraction engine. Extract the EXACT value for EVERY field listed below from the provided image.
+
+CRITICAL RULES:
+1. You MUST return a JSON object with EXACTLY these field names as keys: ${JSON.stringify(fieldNames)}
+2. Use the EXACT same spelling and spacing as shown above — do NOT modify, rename, or reformat field names
+3. For every field, try to find its value in the image. If truly not found, use "" (empty string)
+4. Do NOT skip any fields — include ALL of them in your response
+5. Return ONLY the JSON object, no explanation
+
+Example response: {"${fieldNames[0]||'Field1'}": "value1", "${fieldNames[1]||'Field2'}": "value2"}`;
+
       if(ocrExamples.length > 0){
-        sysPrompt += '\n\nExamples:\n';
-        ocrExamples.forEach((ex,i)=>{ if(ex.input && ex.output) sysPrompt += `Input: ${ex.input}\nOutput: ${ex.output}\n`; });
+        sysPrompt += '\n\nAdditional examples:\n';
+        ocrExamples.forEach((ex)=>{ if(ex.input && ex.output) sysPrompt += `${ex.input}\nOutput: ${ex.output}\n`; });
       }
+
       if(provider.id === 'gemini'){
         const parts = [{text: sysPrompt}, {inline_data: {mime_type: mime, data: currentImageData.split(',')[1]}}];
         for(const f of fieldRegions){
           const cropped = await cropFieldRegion(currentImageData, f.region);
           const cropBase64 = cropped.split(',')[1];
           const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
-          parts.push({text: `\nExtract value for "${f.name}" from this region:`});
+          parts.push({text: `\nAlso extract value for "${f.name}" from this cropped region (use as extra confirmation):`});
           parts.push({inline_data: {mime_type: cropMime, data: cropBase64}});
         }
         const url = `${provider.endpoint}/${model}:generateContent?key=${(providerParams[provider.id]||{}).apiKey}`;
-        const body = {contents: [{parts}], generationConfig: {temperature:0.1, maxOutputTokens:2048}};
+        const body = {contents: [{parts}], generationConfig: {temperature:0, maxOutputTokens:8192, responseMimeType:'application/json'}};
         const resp = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
         const data = await resp.json();
         if(data.error) throw new Error(data.error.message);
-        const result = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
-        const parsed = extractJSONObject(result);
+        let result = '';
+        const respParts = data.candidates?.[0]?.content?.parts || [];
+        for(const p of respParts){ if(p.text) result += p.text; }
+        result = result.trim();
+        let parsed = extractJSONObject(result);
+        if(!parsed) parsed = extractJSONObject(result.replace(/```json/g,'').replace(/```/g,''));
         if(parsed && typeof parsed === 'object'){
-          let filled = 0;
-          fields.forEach(f=>{ if(parsed[f.name]!==undefined && parsed[f.name]!==''){ f.value=String(parsed[f.name]); filled++; }});
-          renderFields();
-          $('ocrmeta').textContent = filled ? 'Done — '+filled+' fields filled' : 'Done';
-          toast(filled ? 'Filled '+filled+' field'+(filled>1?'s':'') : 'Extraction complete');
+          const filled = fuzzyFillFields(parsed);
+          $('ocrmeta').textContent = filled ? 'Done — '+filled+'/'+fields.length+' fields filled' : 'Done — 0/'+fields.length+' fields filled';
+          toast(filled ? 'Filled '+filled+'/'+fields.length+' fields' : 'AI returned data but no fields matched');
         }else{
-          $('ocrmeta').textContent = 'Done — no structured data found';
-          toast('Extraction complete');
+          console.log('Raw AI response:', result);
+          $('ocrmeta').textContent = 'Done — could not parse JSON response';
+          toast('Could not parse AI response');
         }
       }else if(provider.id === 'openai' || provider.id === 'openrouter'){
         const headers = {'Content-Type':'application/json', 'Authorization':`Bearer ${(providerParams[provider.id]||{}).apiKey}`};
@@ -1448,25 +1486,25 @@ $('ocrBtn').onclick = async ()=>{
           const cropped = await cropFieldRegion(currentImageData, f.region);
           const cropBase64 = cropped.split(',')[1];
           const cropMime = cropped.split(';')[0].split(':')[1] || 'image/jpeg';
-          content.push({type:'text', text:`Extract value for "${f.name}" from this region:`});
+          content.push({type:'text', text:`Also extract value for "${f.name}" from this cropped region (use as extra confirmation):`});
           content.push({type:'image_url', image_url:{url:`data:${cropMime};base64,${cropBase64}`, detail:'high'}});
         }
         const url = provider.endpoint;
-        const body = {model, messages:[{role:'user', content}], temperature:0.1, max_tokens:2048, stream:false};
+        const body = {model, messages:[{role:'user', content}], temperature:0, max_tokens:8192, response_format:{type:'json_object'}, stream:false};
         const resp = await fetch(url, {method:'POST', headers, body:JSON.stringify(body)});
         const data = await resp.json();
         if(data.error) throw new Error(data.error.message);
         const result = data.choices?.[0]?.message?.content?.trim() || '';
-        const parsed = extractJSONObject(result);
+        let parsed = extractJSONObject(result);
+        if(!parsed) parsed = extractJSONObject(result.replace(/```json/g,'').replace(/```/g,''));
         if(parsed && typeof parsed === 'object'){
-          let filled = 0;
-          fields.forEach(f=>{ if(parsed[f.name]!==undefined && parsed[f.name]!==''){ f.value=String(parsed[f.name]); filled++; }});
-          renderFields();
-          $('ocrmeta').textContent = filled ? 'Done — '+filled+' fields filled' : 'Done';
-          toast(filled ? 'Filled '+filled+' field'+(filled>1?'s':'') : 'Extraction complete');
+          const filled = fuzzyFillFields(parsed);
+          $('ocrmeta').textContent = filled ? 'Done — '+filled+'/'+fields.length+' fields filled' : 'Done — 0/'+fields.length+' fields filled';
+          toast(filled ? 'Filled '+filled+'/'+fields.length+' fields' : 'AI returned data but no fields matched');
         }else{
-          $('ocrmeta').textContent = 'Done — no structured data found';
-          toast('Extraction complete');
+          console.log('Raw AI response:', result);
+          $('ocrmeta').textContent = 'Done — could not parse JSON response';
+          toast('Could not parse AI response');
         }
       }else{
         throw new Error('Provider not supported for field extraction');
